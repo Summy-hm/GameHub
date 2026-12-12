@@ -750,7 +750,8 @@ async function handleApi(req, res, pathname) {
     return sendJSON(res, 200, {
       ok: true,
       stats: { games: pool.length, users: db.users.length, ratings: db.games.reduce((n, g) => n + (g.ratings || []).length, 0) },
-      sections, feed
+      sections: sections.map((s) => Object.assign({}, s, { games: s.games.map((g) => cardGame(g, viewer)) })),
+      feed: feed.map((g) => cardGame(g, viewer))
     });
   }
 

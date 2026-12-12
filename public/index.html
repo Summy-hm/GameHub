@@ -443,11 +443,11 @@
       '</a>' +
       '<div class="card-body">' +
         '<h4><a href="/play.html?id=' + g.id + '">' + esc(g.title) + '</a></h4>' +
-        '<div class="by">by <a href="#/u/' + g.owner.id + '">' + esc(g.owner.name) + '</a> · ' + ago(g.updatedAt) + '</div>' +
+        '<div class="by">by <a href="#/u/' + ((g.owner && g.owner.id) || '') + '">' + esc((g.owner && g.owner.name) || '未知作者') + '</a> · ' + ago(g.updatedAt) + '</div>' +
         '<p class="intro">' + esc(g.intro) + '</p>' +
         (tags ? '<div class="tags">' + tags + '</div>' : '') +
         '<div class="meta-row">' + ratingHTML(g) +
-          '<span>👁 ' + g.views + '</span><span>★ ' + g.favoriteCount + '</span><span>💬 ' + g.commentCount + '</span>' +
+          '<span>👁 ' + (g.views || 0) + '</span><span>★ ' + (g.favoriteCount || 0) + '</span><span>💬 ' + (g.commentCount || 0) + '</span>' +
         '</div>' +
         '<div class="actions">' +
           '<a class="play" href="/play.html?id=' + g.id + '">进入 / 开始</a>' +
@@ -620,7 +620,9 @@
       $('heroSearchBtn').addEventListener('click', go);
       $('heroSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     } catch (err) {
-      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+      console.error('[home]', err);
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>首页加载失败：' + esc(err.message) + '</p>' +
+        '<button class="btn btn-primary" type="button" onclick="location.reload()">重新加载</button></div>';
     }
   }
 
@@ -846,7 +848,9 @@
         });
       }
     } catch (err) {
-      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+      console.error('[page]', err);
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>加载失败：' + esc(err.message) + '</p>' +
+        '<button class="btn btn-primary" type="button" onclick="location.reload()">重新加载</button></div>';
     }
   }
 
@@ -878,7 +882,9 @@
         });
       }
     } catch (err) {
-      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+      console.error('[page]', err);
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>加载失败：' + esc(err.message) + '</p>' +
+        '<button class="btn btn-primary" type="button" onclick="location.reload()">重新加载</button></div>';
     }
   }
 
@@ -893,7 +899,9 @@
       }
       renderPublish(data.game);
     } catch (err) {
-      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+      console.error('[page]', err);
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>加载失败：' + esc(err.message) + '</p>' +
+        '<button class="btn btn-primary" type="button" onclick="location.reload()">重新加载</button></div>';
     }
   }
 
