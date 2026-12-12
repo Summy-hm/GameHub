@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>开始游戏 · GameHub</title>
+<style>
+  :root{
+    --bg:#080b12; --panel:rgba(255,255,255,.055); --line:rgba(255,255,255,.1);
+    --text:#eef2ff; --muted:#94a0bd; --accent:#7c5cff; --cyan:#22d3ee;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    display:flex;justify-content:center;padding:48px 20px 72px;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;
+    background:
+      radial-gradient(800px 520px at 20% -10%, rgba(124,92,255,.22), transparent 62%),
+      radial-gradient(700px 500px at 95% 5%, rgba(34,211,238,.14), transparent 58%);
+  }
+  .wrap{position:relative;width:min(760px,100%)}
+  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.4px;font-size:14px}
+  .logo-mark{
+    width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:16px;
+    background:linear-gradient(135deg,var(--accent),var(--cyan));box-shadow:0 10px 24px rgba(124,92,255,.4);
+  }
+  .back{
+    font-size:13px;color:var(--muted);text-decoration:none;padding:8px 14px;border-radius:10px;
+    border:1px solid var(--line);background:rgba(255,255,255,.04);
+  }
+  .back:hover{color:#e6ecff;background:rgba(255,255,255,.08)}
+
+  .game-head{
+    padding:26px 26px 24px;border-radius:20px;border:1px solid var(--line);
+    background:linear-gradient(160deg,rgba(124,92,255,.16),rgba(255,255,255,.03));
+    margin-bottom:22px;
+  }
+  .game-head .kicker{font-size:12px;letter-spacing:2px;color:#9aa6c2;margin-bottom:10px}
+  .game-head h1{margin:0 0 10px;font-size:28px;line-height:1.3}
+  .game-head .meta{font-size:12.5px;color:var(--muted)}
+  .game-head .intro{margin:14px 0 0;color:#c3cde5;font-size:14px;line-height:1.8;white-space:pre-wrap}
+
+  .hint{display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:#8b98b7;margin:0 0 14px;line-height:1.7}
+  .hint .i{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid rgba(34,211,238,.5);color:#7fe6f5;font-size:10px;display:grid;place-items:center;margin-top:2px}
+
+  .entries{display:flex;flex-direction:column;gap:12px}
+  .entry{
+    display:flex;align-items:center;gap:16px;padding:16px 18px;border-radius:16px;
+    border:1px solid var(--line);background:var(--panel);transition:.2s;
+  }
+  .entry:hover{border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.06)}
+  .entry{cursor:pointer}
+  .entry.selected{border-color:rgba(34,211,238,.6);background:rgba(34,211,238,.1);box-shadow:inset 0 0 0 1px rgba(34,211,238,.25)}
+  .entry .idx{
+    flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
+    font-size:13px;font-weight:700;color:#b9c6e6;background:rgba(255,255,255,.06);border:1px solid var(--line);
+  }
+  .entry .name{min-width:0;flex:1}
+  .entry .name b{display:block;font-size:15px;font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .entry .name span{font-size:11.5px;color:#7c89a8}
+  .start{
+    flex:none;display:inline-flex;align-items:center;gap:6px;
+    padding:11px 20px;border:0;border-radius:11px;cursor:pointer;
+    font-size:13.5px;font-weight:700;color:#04121a;
+    background:linear-gradient(135deg,#5eead4,#22d3ee);
+    box-shadow:0 10px 24px rgba(34,211,238,.25);transition:.18s;
+  }
+  .start:hover{transform:translateY(-1px);box-shadow:0 14px 30px rgba(34,211,238,.35)}
+  .start:disabled{opacity:.5;cursor:not-allowed;transform:none}
+
+  .state{padding:60px 24px;text-align:center;border-radius:18px;border:1px dashed var(--line);background:rgba(255,255,255,.02);color:var(--muted)}
+  .state h2{margin:12px 0 8px;color:#dfe6f8;font-size:18px}
+  .foot{margin-top:28px;text-align:center;font-size:11.5px;color:#5d6883;line-height:1.8}
+
+  @media (max-width:560px){
+    body{padding:28px 14px 56px}
+    .game-head{padding:22px 20px}
+    .game-head h1{font-size:23px}
+    .entry{padding:14px;gap:12px}
+    .entry .idx{width:32px;height:32px;border-radius:10px;font-size:12px}
+    .entry .name b{font-size:14px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+    .start{padding:10px 14px;font-size:12.5px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="logo"><div class="logo-mark">🎮</div><span>GAMEHUB</span></div>
+    <a class="back" href="/">返回首页</a>
+  </div>
+
+  <div id="content">
+    <div class="state"><div>⏳</div><h2>正在加载游戏入口…</h2></div>
+  </div>
+
+  <div class="foot">入口标题取自对应网站，仅用于标识来源；本页不展示完整链接。</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const root = document.getElementById('content');
+  const id = new URLSearchParams(location.search).get('id');
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function stateBlock(icon, title, text) {
+    root.innerHTML = '<div class="state"><div style="font-size:34px">' + icon + '</div>' +
+      '<h2>' + esc(title) + '</h2>' + (text ? '<div>' + esc(text) + '</div>' : '') + '</div>';
+  }
+
+  async function load() {
+    if (!id) return stateBlock('🔍', '缺少游戏信息', '请从 GameHub 的游戏卡片点击「开始游戏」进入。');
+    try {
+      const res = await fetch('/api/games/' + encodeURIComponent(id));
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.message || '加载失败');
+      render(data.game);
+    } catch (err) {
+      stateBlock('⚠️', '游戏不存在或已下架', err.message);
+    }
+  }
+
+  function render(game) {
+    document.title = game.title + ' · 开始游戏';
+
+    const rows = game.urls.map((u, i) => (
+      '<div class="entry">' +
+        '<div class="idx">' + String(i + 1).padStart(2, '0') + '</div>' +
+        '<div class="name">' +
+          '<b>' + esc(u.title) + '</b>' +
+          '<span>入口 ' + (i + 1) + ' · 由发布者提供</span>' +
+        '</div>' +
+        '<button class="start" type="button" data-url="' + esc(u.url) + '">开始游戏 ▶</button>' +
+      '</div>'
+    )).join('');
+
+    root.innerHTML =
+      '<div class="game-head">' +
+        '<div class="kicker">READY TO PLAY</div>' +
+        '<h1>' + esc(game.title) + '</h1>' +
+        '<div class="meta">发布者 · ' + esc(game.ownerName) + ' · 共 ' + game.urls.length + ' 个入口</div>' +
+        (game.intro ? '<p class="intro">' + esc(game.intro) + '</p>' : '') +
+      '</div>' +
+      '<div class="hint"><span class="i">i</span><span>先选择一个入口，再点右侧「开始游戏」在新标签页里打开；标题为对应网站的页面标题，不展示完整链接。</span></div>' +
+      '<div class="entries">' + rows + '</div>';
+
+    root.querySelectorAll('.entry').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.start')) return;
+        root.querySelectorAll('.entry').forEach((r) => r.classList.remove('selected'));
+        row.classList.add('selected');
+      });
+    });
+
+    root.querySelectorAll('.start').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const url = btn.getAttribute('data-url');
+        if (!/^https?:\/\//i.test(url || '')) return;
+        window.open(url, '_blank', 'noopener');
+      });
+    });
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>

@@ -264,7 +264,17 @@
   }
   .url-pill:hover{background:rgba(34,211,238,.2);color:#d8fbff}
   .url-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
-  .card-actions{display:flex;gap:10px;padding-top:14px;border-top:1px solid var(--line)}
+  .card-actions{display:flex;gap:10px;align-items:center;padding-top:14px;border-top:1px solid var(--line);margin-top:auto}
+  .entry-line{font-size:12.5px;color:#8b98b7;margin-top:2px}
+  .btn-play{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    padding:11px 18px;border-radius:11px;text-decoration:none;font-size:13.5px;font-weight:600;color:#06121a;
+    background:linear-gradient(135deg,#5eead4,#22d3ee 70%);
+    box-shadow:0 10px 24px rgba(34,211,238,.22);transition:.18s;
+  }
+  .btn-play:hover{transform:translateY(-1px);box-shadow:0 14px 28px rgba(34,211,238,.32)}
+  .card-actions .btn-mini,.card-actions .btn-danger{margin-left:auto}
+  .card-actions .btn-mini + .btn-danger{margin-left:0}
   .card-date{font-size:11.5px;color:#6f7c99}
 
   /* 空状态 */
@@ -654,16 +664,12 @@
   }
 
   function gameCard(game, opts) {
-    const options = opts || {};
-    const urls = game.urls.map((u) =>
-      '<a class="url-pill" href="' + escapeHTML(u.url) + '" target="_blank" rel="noopener noreferrer" title="' + escapeHTML(u.url) + '">🔗<span>' + escapeHTML(u.label || '链接') + '</span></a>'
-    ).join('');
+    const count = game.entryCount != null ? game.entryCount : (game.urls ? game.urls.length : 0);
+    const playHref = '/play.html?id=' + encodeURIComponent(game.id);
 
-    const actions = game.canManage
-      ? '<div class="card-actions">' +
-          '<button class="btn btn-mini" data-action="edit" data-id="' + game.id + '" type="button">编辑</button>' +
-          '<button class="btn btn-danger" data-action="delete" data-id="' + game.id + '" type="button">下架</button>' +
-        '</div>'
+    const manage = game.canManage
+      ? '<button class="btn btn-mini" data-action="edit" data-id="' + game.id + '" type="button">编辑</button>' +
+        '<button class="btn btn-danger" data-action="delete" data-id="' + game.id + '" type="button">下架</button>'
       : '';
 
     return '<article class="card">' +
@@ -676,8 +682,11 @@
         '<div class="by">发布者 · ' + escapeHTML(game.ownerName) + '</div>' +
       '</div>' +
       '<p class="intro">' + escapeHTML(game.intro) + '</p>' +
-      '<div class="url-list">' + urls + '</div>' +
-      actions +
+      '<div class="entry-line">🎮 共 ' + count + ' 个游戏入口' + (game.canManage ? ' · 仅你可编辑' : '') + '</div>' +
+      '<div class="card-actions">' +
+        '<a class="btn btn-play" href="' + playHref + '" target="_blank" rel="noopener">▶ 开始游戏</a>' +
+        manage +
+      '</div>' +
     '</article>';
   }
 
@@ -735,7 +744,7 @@
   function renderAll() {
     let html = '' +
       '<div class="page-head">' +
-        '<div><h2>全部游戏</h2><p>平台上所有已发布的游戏，点击标签即可跳转访问。</p></div>' +
+        '<div><h2>全部游戏</h2><p>平台上所有已发布的游戏，点击「开始游戏」进入启动页选择入口。</p></div>' +
         '<button class="btn btn-solid" data-goto="publish" type="button">＋ 发布游戏</button>' +
       '</div>';
 

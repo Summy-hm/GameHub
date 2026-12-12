@@ -165,6 +165,77 @@ function parseCookies(req) {
   return out;
 }
 
+/* ---------------- 网址标题抓取（启动页展示标题而不是整条 URL） ---------------- */
+
+const TITLE_TTL = 24 * 60 * 60 * 1000;
+const BLOCKED_HOST = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$)/i;
+
+function decodeEntities(str) {
+  return String(str)
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+
+async function fetchSiteTitle(url) {
+  try {
+    const u = new URL(url);
+    if (BLOCKED_HOST.test(u.hostname)) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(u.toString(), {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; GameHubBot/1.0)',
+        Accept: 'text/html,application/xhtml+xml'
+      }
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const type = res.headers.get('content-type') || '';
+    if (type && !/text\/html|application\/xhtml/i.test(type)) return null;
+    const text = (await res.text()).slice(0, 200000);
+    const m = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (!m) return null;
+    const title = decodeEntities(m[1]).replace(/\s+/g, ' ').trim();
+    return title ? title.slice(0, 80) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// 只补缺失 / 过期的标题，抓不到时退回用户填写的链接名称
+async function ensureTitles(game) {
+  let changed = false;
+  await Promise.all(game.urls.map(async (item) => {
+    const fresh = item.titleAt && Date.now() - item.titleAt < TITLE_TTL;
+    if (fresh) return;
+    const title = await fetchSiteTitle(item.url);
+    item.title = title || item.title || '';
+    item.titleAt = Date.now();
+    changed = true;
+  }));
+  if (changed) saveDB();
+}
+
+function urlView(item) {
+  return {
+    label: item.label || '链接',
+    url: item.url,
+    title: item.title || item.label || hostOf(item.url) || '游戏入口',
+    hasTitle: !!item.title
+  };
+}
+
 /* ---------------- 工具 ---------------- */
 
 function sendJSON(res, status, payload, headers = {}) {
@@ -347,10 +418,18 @@ async function handleApi(req, res, pathname) {
   // 编辑 / 删除单个游戏
   const gameMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)$/);
   if (gameMatch) {
-    const user = getSessionUser(req);
-    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
     const game = db.games.find((g) => g.id === gameMatch[1]);
     if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
+
+    // 启动页读取游戏信息：公开可读，但只有作者能拿到管理标记
+    if (method === 'GET') {
+      await ensureTitles(game);
+      const viewer = getSessionUser(req);
+      return sendJSON(res, 200, { ok: true, game: decorateGame(game, viewer) });
+    }
+
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
     if (game.ownerId !== user.id) return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
 
     if (method === 'DELETE') {
@@ -373,6 +452,8 @@ async function handleApi(req, res, pathname) {
       }
 
       if (rawUrls) {
+        const oldTitles = {};
+        game.urls.forEach((u) => { if (u.title) oldTitles[u.url] = { title: u.title, titleAt: u.titleAt }; });
         const urls = [];
         for (const item of rawUrls) {
           const value = String((item && item.url) || '').trim();
@@ -381,7 +462,11 @@ async function handleApi(req, res, pathname) {
           if (!isValidUrl(value)) {
             return sendJSON(res, 400, { ok: false, message: `网址格式不正确：${value}` });
           }
-          urls.push({ label: label || '链接', url: value });
+          const cached = oldTitles[value];
+          urls.push(Object.assign(
+            { label: label || '链接', url: value, title: '', titleAt: 0 },
+            cached || {}
+          ));
         }
         if (urls.length === 0) {
           return sendJSON(res, 400, { ok: false, message: '至少填写一个游戏网址' });
@@ -400,12 +485,14 @@ async function handleApi(req, res, pathname) {
   return sendJSON(res, 404, { ok: false, message: '接口不存在' });
 }
 
-function decorateGame(game, viewer) {
+function decorateGame(game, viewer, opts) {
+  const options = opts || {};
   return {
     id: game.id,
     title: game.title,
     intro: game.intro,
-    urls: game.urls,
+    urls: options.withUrls === false ? undefined : game.urls.map(urlView),
+    entryCount: game.urls.length,
     ownerName: game.ownerName,
     createdAt: game.createdAt,
     updatedAt: game.updatedAt,
@@ -429,6 +516,8 @@ const MIME = {
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
+  // 启动页 /play/<id> 交给前端单页处理，直接返回 play.html
+  if (/^\/play\/[a-f0-9]+$/.test(rel)) rel = '/play.html';
   const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
 
   if (!filePath.startsWith(PUBLIC_DIR)) {
