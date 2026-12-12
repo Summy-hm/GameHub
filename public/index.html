@@ -812,7 +812,7 @@
         '</div>' +
         '<div class="metrics">' +
           '<div class="metric"><b>' + state.myGames.length + '</b><span>我的游戏</span></div>' +
-          '<div class="metric"><b>' + state.myGames.reduce((n, g) => n + g.urls.length, 0) + '</b><span>发布网址</span></div>' +
+          '<div class="metric"><b>' + state.myGames.reduce((n, g) => n + (g.entryCount != null ? g.entryCount : (g.urls || []).length), 0) + '</b><span>发布网址</span></div>' +
         '</div>' +
       '</div>';
 
