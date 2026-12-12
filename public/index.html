@@ -481,12 +481,31 @@
     const res = await fetch(path, opts);
     let data = {};
     try { data = await res.json(); } catch (e) { data = { ok: false, message: '服务器返回异常' }; }
+    if (res.status === 401 && path !== '/api/me' && path !== '/api/login' && path !== '/api/register') {
+      // 登录态过期：立刻回到登录页，业务层只负责提示
+      backToLogin('登录已失效，请重新登录');
+    }
     if (!res.ok || data.ok === false) {
       const err = new Error(data.message || '请求失败');
       err.status = res.status;
       throw err;
     }
     return data;
+  }
+
+  const DRAFT_KEY = 'gamehub_draft_v1';
+  function saveDraft(draft) {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch (e) {}
+  }
+  function takeDraft() {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) return null;
+      localStorage.removeItem(DRAFT_KEY);
+      const d = JSON.parse(raw);
+      if (!d || (!d.title && !d.intro)) return null;
+      return d;
+    } catch (e) { return null; }
   }
 
   function formatDate(iso) {
@@ -569,6 +588,15 @@
     state.view = 'center';
     setActiveNav('center');
     await loadCenter();
+    // 登录态失效前正在填写的发布草稿，登录后自动带回
+    try {
+      if (localStorage.getItem(DRAFT_KEY)) {
+        state.editingGame = null;
+        setActiveNav('publish');
+        renderPublish();
+        toast('已恢复上次未发布的草稿', 'ok');
+      }
+    } catch (e) {}
   }
 
   function renderNavUser() {
@@ -771,9 +799,12 @@
   function renderPublish() {
     state.view = 'publish';
     const editing = state.editingGame;
-    const title = editing ? editing.title : '';
-    const intro = editing ? editing.intro : '';
-    const urls = editing && editing.urls.length ? editing.urls : [{ label: '', url: '' }];
+    const draft = editing ? null : takeDraft();
+    const title = editing ? editing.title : (draft ? draft.title || '' : '');
+    const intro = editing ? editing.intro : (draft ? draft.intro || '' : '');
+    const urls = editing && editing.urls.length
+      ? editing.urls
+      : (draft && draft.urls && draft.urls.length ? draft.urls : [{ label: '', url: '' }]);
 
     page.innerHTML = '' +
       '<div class="page-head">' +
@@ -877,6 +908,12 @@
         setActiveNav('center');
         await loadCenter();
       } catch (err) {
+        if (err.status === 401) {
+          // 登录态失效：先存草稿，回到登录页，登录后自动带回
+          saveDraft({ title: titleValue, intro: introValue, urls: urlsValue });
+          toast('登录已失效，已保存草稿，请重新登录', 'err');
+          return;
+        }
         toast(err.message, 'err');
         saveBtn.disabled = false;
         saveBtn.textContent = editing ? '保存修改' : '确认发布';

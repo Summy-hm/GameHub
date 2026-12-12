@@ -11,19 +11,20 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
+// 数据目录：容器部署时把持久卷挂到该目录（默认 ./data），重新部署也不会丢数据
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
 /* ---------------- 数据层 ---------------- */
 
-let db = { users: [], games: [], sessions: {} };
+let db = { users: [], games: [] };
 
 function loadDB() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      db = Object.assign({ users: [], games: [], sessions: {} }, JSON.parse(raw));
+      db = Object.assign({ users: [], games: [] }, JSON.parse(raw));
     }
   } catch (err) {
     console.error('[db] 读取失败，使用空数据库：', err.message);
@@ -31,12 +32,31 @@ function loadDB() {
 }
 
 let saveTimer = null;
+let dbMtime = 0;
+
+// 多实例滚动更新时，另一台容器写入的数据要及时可见：按文件 mtime 重载
+function refreshDB() {
+  try {
+    const st = fs.statSync(DB_FILE);
+    if (st.mtimeMs !== dbMtime) {
+      const raw = fs.readFileSync(DB_FILE, 'utf8');
+      db = Object.assign({ users: [], games: [] }, JSON.parse(raw));
+      dbMtime = st.mtimeMs;
+    }
+  } catch (err) {
+    /* 文件尚未创建或瞬时读取失败时，保持内存中的数据 */
+  }
+}
+
 function saveDB() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+      const tmp = DB_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+      fs.renameSync(tmp, DB_FILE);
+      dbMtime = fs.statSync(DB_FILE).mtimeMs;
     } catch (err) {
       console.error('[db] 写入失败：', err.message);
     }
@@ -62,20 +82,76 @@ function verifyPassword(password, user) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function createSession(userId) {
-  const token = crypto.randomBytes(24).toString('hex');
-  db.sessions[token] = { userId, createdAt: Date.now() };
-  saveDB();
-  return token;
+/* ---------------- 会话：无状态签名 Cookie ----------------
+ * 不依赖服务端会话表，因此多实例 / 滚动重启 / 换容器都不会掉登录。
+ */
+const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
+
+function loadSecret() {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  const file = path.join(DATA_DIR, 'secret.key');
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(file)) {
+      const s = fs.readFileSync(file, 'utf8').trim();
+      if (s.length >= 32) return s;
+    }
+    const s = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(file, s, { mode: 0o600 });
+    return s;
+  } catch (err) {
+    console.error('[session] 密钥读写失败，使用临时密钥：', err.message);
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadSecret();
+
+function b64url(input) {
+  return Buffer.from(input).toString('base64')
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlDecode(str) {
+  return Buffer.from(String(str).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+}
+
+function sign(value) {
+  return b64url(crypto.createHmac('sha256', SESSION_SECRET).update(value).digest());
+}
+
+function createSessionToken(userId) {
+  const payload = b64url(JSON.stringify({ u: userId, e: Date.now() + SESSION_TTL }));
+  return payload + '.' + sign(payload);
+}
+
+function verifySessionToken(token) {
+  if (!token) return null;
+  const parts = String(token).split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expect = sign(payload);
+  if (sig.length !== expect.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
+  try {
+    const data = JSON.parse(b64urlDecode(payload));
+    if (!data || !data.u || !data.e || data.e < Date.now()) return null;
+    return data.u;
+  } catch (err) {
+    return null;
+  }
+}
+
+function sessionCookie(req, token, maxAgeSeconds) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const secure = proto === 'https' ? '; Secure' : '';
+  return `sid=${token}; HttpOnly; Path=/; SameSite=Lax${secure}; Max-Age=${maxAgeSeconds}`;
 }
 
 function getSessionUser(req) {
-  const token = parseCookies(req).sid;
-  if (!token) return null;
-  const session = db.sessions[token];
-  if (!session) return null;
-  const user = db.users.find((u) => u.id === session.userId);
-  return user || null;
+  const userId = verifySessionToken(parseCookies(req).sid);
+  if (!userId) return null;
+  return db.users.find((u) => u.id === userId) || null;
 }
 
 function parseCookies(req) {
@@ -147,6 +223,7 @@ function isValidUrl(value) {
 
 async function handleApi(req, res, pathname) {
   const method = req.method.toUpperCase();
+  refreshDB();
 
   // 注册
   if (pathname === '/api/register' && method === 'POST') {
@@ -167,10 +244,9 @@ async function handleApi(req, res, pathname) {
     const { salt, hash } = hashPassword(password);
     const user = { id: uid(), username, salt, hash, createdAt: new Date().toISOString() };
     db.users.push(user);
-    const token = createSession(user.id);
     saveDB();
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
-      'Set-Cookie': `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800`
+      'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
     });
   }
 
@@ -184,21 +260,16 @@ async function handleApi(req, res, pathname) {
     if (!user || !verifyPassword(password, user)) {
       return sendJSON(res, 401, { ok: false, message: '账号名或密码不正确' });
     }
-    const token = createSession(user.id);
+    const token = createSessionToken(user.id);
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
-      'Set-Cookie': `sid=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=604800`
+      'Set-Cookie': sessionCookie(req, token, SESSION_TTL / 1000)
     });
   }
 
   // 退出登录
   if (pathname === '/api/logout' && method === 'POST') {
-    const token = parseCookies(req).sid;
-    if (token) {
-      delete db.sessions[token];
-      saveDB();
-    }
     return sendJSON(res, 200, { ok: true }, {
-      'Set-Cookie': 'sid=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0'
+      'Set-Cookie': sessionCookie(req, '', 0)
     });
   }
 

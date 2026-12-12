@@ -54,8 +54,10 @@ node server.js
 
 ## 上线前建议
 
-- 数据存在 `data/db.json`，并发写入高时建议换成 SQLite / PostgreSQL；记得备份该文件
-- 生产环境用 HTTPS，并把 Set-Cookie 的 `Secure` 打开（`server.js` 搜索 `SameSite=Lax` 所在行）
-- 需要反向代理时（Nginx），把 80/443 转发到 3000 端口，静态资源可交给 Nginx
+- 会话使用 HMAC 签名的无状态 Cookie（密钥自动生成在 `data/secret.key`，也可用环境变量 `SESSION_SECRET` 指定），多实例、滚动重启都不会掉登录
+- 数据存在 `data/db.json`（原子写入，并按文件 mtime 自动同步到其他实例），容器重建会丢失，**部署到云平台时务必把持久卷挂到 `/app/data`**
+- 多实例部署时 `data/` 需要共享存储（NFS / 云盘）；只挂单机卷时请保持实例数为 1，否则各实例的数据不互通
+- 生产环境用 HTTPS，HTTPS 下会自动给 Cookie 加 `Secure`
+- 需要反向代理时（Nginx），把 80/443 转发到 3000 端口，静态资源可交给 Nginx；注意透传 `X-Forwarded-Proto`
 - 长期运行建议用 `pm2 start server.js --name gamehub` 或 systemd 托管
 - 目前无 CSRF token 与请求限流，公网部署且用户量变大时应补上
