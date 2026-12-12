@@ -1,0 +1,14 @@
+{
+  "name": "gamehub",
+  "version": "1.0.0",
+  "description": "极简游戏发布平台：注册登录 + 用户中心 + 游戏发布（支持多个网址）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

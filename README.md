@@ -1,37 +1,61 @@
-# oh
+# GameHub · 游戏发布平台
 
-#### 介绍
-GameHub 游戏发布平台（Node.js）
+一个可以直接跑起来的 Node.js 网站：账号登录 / 注册 → 用户中心 → 发布游戏（游戏名 + 简介 + 多个网址）。
 
-#### 软件架构
-软件架构说明
+零第三方依赖，只用 Node 内置模块，不需要 `npm install`。
 
+## 运行
 
-#### 安装教程
+```bash
+cd 项目目录
+node server.js
+```
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+浏览器打开 http://localhost:3000
 
-#### 使用说明
+- 默认端口 3000，可用环境变量改：`PORT=8080 node server.js`
+- Node 版本要求：>= 18
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 目录结构
 
-#### 参与贡献
+```
+├── server.js          # HTTP 服务、接口、静态资源、数据读写（约 400 行，全部逻辑在这）
+├── package.json       # 项目信息与启动脚本（npm start）
+├── public/
+│   └── index.html     # 前端单页：登录 / 注册、用户中心、全部游戏、发布 / 编辑表单
+└── data/
+    └── db.json        # 运行时自动生成，保存用户、游戏、会话
+```
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+## 功能
 
+- **注册**：账号名 3-20 位（中英文 / 数字 / 下划线），密码 6-64 位，scrypt 加盐哈希存储
+- **登录**：账号名 + 密码，HttpOnly Cookie 会话，7 天有效；刷新页面保持登录
+- **用户中心**：显示账号信息、我的游戏数、发布网址数，列出自己的作品，可编辑 / 下架
+- **发布游戏**：
+  - 游戏名（1-40 字）
+  - 简介（1-500 字）
+  - 游戏网址：1-8 个，每个可单独命名（如「官网」「试玩版」「下载页」），只接受 http/https
+- **全部游戏**：所有用户发布的作品，点击网址标签在新窗口打开
+- **退出登录**：销毁服务端会话并清除 Cookie
 
-#### 特技
+## 接口
 
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/register` | 注册，body: `{username, password}` |
+| POST | `/api/login` | 登录，body: `{username, password}` |
+| POST | `/api/logout` | 退出 |
+| GET | `/api/me` | 当前登录用户 + 游戏数量 |
+| GET | `/api/games` | 全部游戏；加 `?mine=1` 只看自己的（需登录） |
+| POST | `/api/games` | 发布，body: `{title, intro, urls:[{label,url}]}` |
+| PUT | `/api/games/:id` | 编辑，仅作者本人 |
+| DELETE | `/api/games/:id` | 下架，仅作者本人 |
+
+## 上线前建议
+
+- 数据存在 `data/db.json`，并发写入高时建议换成 SQLite / PostgreSQL；记得备份该文件
+- 生产环境用 HTTPS，并把 Set-Cookie 的 `Secure` 打开（`server.js` 搜索 `SameSite=Lax` 所在行）
+- 需要反向代理时（Nginx），把 80/443 转发到 3000 端口，静态资源可交给 Nginx
+- 长期运行建议用 `pm2 start server.js --name gamehub` 或 systemd 托管
+- 目前无 CSRF token 与请求限流，公网部署且用户量变大时应补上
