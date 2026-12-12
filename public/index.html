@@ -6,405 +6,245 @@
 <title>GameHub · 游戏发布平台</title>
 <style>
   :root{
-    --bg:#080b12;
-    --bg-soft:#0d1220;
-    --panel:rgba(255,255,255,.045);
-    --panel-strong:rgba(255,255,255,.075);
-    --line:rgba(255,255,255,.09);
-    --line-strong:rgba(255,255,255,.16);
-    --text:#eef2ff;
-    --muted:#94a0bd;
-    --accent:#7c5cff;
-    --accent-2:#22d3ee;
-    --accent-soft:rgba(124,92,255,.16);
-    --danger:#ff5d7a;
-    --ok:#3ddc97;
-    --radius:18px;
-    --shadow:0 24px 60px rgba(0,0,0,.55);
+    --bg:#080b12; --panel:rgba(255,255,255,.05); --line:rgba(255,255,255,.09);
+    --line-strong:rgba(255,255,255,.16); --text:#eef2ff; --muted:#94a0bd;
+    --accent:#7c5cff; --cyan:#22d3ee; --ok:#3ddc97; --danger:#ff5d7a; --radius:18px;
   }
   *{box-sizing:border-box}
-  html,body{height:100%}
   body{
-    margin:0;
-    background:var(--bg);
-    color:var(--text);
+    margin:0;background:var(--bg);color:var(--text);min-height:100vh;
     font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
     -webkit-font-smoothing:antialiased;
   }
   body::before{
-    content:"";
-    position:fixed;inset:0;
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
     background:
-      radial-gradient(900px 600px at 12% -10%, rgba(124,92,255,.22), transparent 60%),
-      radial-gradient(800px 600px at 95% 0%, rgba(34,211,238,.14), transparent 55%),
-      radial-gradient(700px 500px at 50% 110%, rgba(124,92,255,.12), transparent 60%);
-    pointer-events:none;
-    z-index:0;
+      radial-gradient(900px 600px at 10% -10%, rgba(124,92,255,.2), transparent 60%),
+      radial-gradient(760px 520px at 95% 0%, rgba(34,211,238,.12), transparent 55%);
   }
-  body::after{
-    content:"";
-    position:fixed;inset:0;
-    background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),
-                     linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
-    background-size:56px 56px;
-    mask-image:radial-gradient(circle at 50% 30%, #000 0%, transparent 78%);
-    pointer-events:none;
-    z-index:0;
-  }
+  a{color:inherit;text-decoration:none}
   button{font-family:inherit}
-  a{color:inherit}
   .hidden{display:none !important}
+  .mono{font-variant-numeric:tabular-nums}
 
-  /* ================= 登录 / 注册 ================= */
-  #authView{
-    position:relative;z-index:1;
-    min-height:100vh;
-    display:flex;align-items:center;justify-content:center;
-    padding:40px 20px;
-  }
+  /* 登录 */
+  #authView{position:relative;z-index:1;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:40px 20px}
   .auth-shell{
-    width:min(1020px,100%);
-    display:grid;grid-template-columns:1.05fr .95fr;
-    background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
-    border:1px solid var(--line);
-    border-radius:26px;
-    overflow:hidden;
-    box-shadow:var(--shadow);
-    backdrop-filter:blur(14px);
+    width:min(940px,100%);display:grid;grid-template-columns:1fr 1fr;overflow:hidden;border-radius:26px;
+    border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.55);
+    background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02));backdrop-filter:blur(14px);
   }
   .brand-pane{
-    padding:52px 46px;
-    background:
-      radial-gradient(600px 380px at 0% 0%, rgba(124,92,255,.35), transparent 65%),
-      linear-gradient(180deg,rgba(124,92,255,.12),rgba(34,211,238,.05));
+    padding:46px 40px;display:flex;flex-direction:column;justify-content:space-between;gap:32px;
+    background:radial-gradient(560px 360px at 0 0, rgba(124,92,255,.34), transparent 65%),
+               linear-gradient(180deg,rgba(124,92,255,.12),rgba(34,211,238,.05));
     border-right:1px solid var(--line);
-    display:flex;flex-direction:column;justify-content:space-between;gap:40px;
   }
-  .logo{display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:.5px}
-  .logo-mark{
-    width:40px;height:40px;border-radius:13px;
-    display:grid;place-items:center;
-    background:linear-gradient(135deg,var(--accent),#4f7cff 55%,var(--accent-2));
-    box-shadow:0 10px 26px rgba(124,92,255,.45);
-    font-size:19px;
-  }
-  .brand-copy h1{
-    margin:0 0 16px;
-    font-size:36px;line-height:1.22;letter-spacing:.5px;
-  }
-  .brand-copy h1 em{
-    font-style:normal;
-    background:linear-gradient(100deg,#c7bcff,var(--accent-2));
-    -webkit-background-clip:text;background-clip:text;color:transparent;
-  }
-  .brand-copy p{margin:0;color:var(--muted);line-height:1.85;font-size:14.5px}
-  .brand-points{display:flex;flex-direction:column;gap:14px;margin-top:28px}
-  .brand-points div{display:flex;align-items:center;gap:10px;font-size:13.5px;color:#c9d2ea}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--accent-2);box-shadow:0 0 12px var(--accent-2)}
-  .brand-foot{font-size:12.5px;color:#6f7c99}
-
-  .form-pane{padding:52px 46px;display:flex;flex-direction:column;justify-content:center}
-  .tabs{
-    display:flex;gap:6px;padding:5px;border-radius:14px;
-    background:rgba(255,255,255,.04);border:1px solid var(--line);
-    margin-bottom:30px;
-  }
-  .tabs button{
-    flex:1;padding:11px 0;border:0;border-radius:10px;
-    background:transparent;color:var(--muted);font-size:14.5px;font-weight:600;cursor:pointer;
-    transition:.2s;
-  }
-  .tabs button.active{
-    background:linear-gradient(135deg,var(--accent),#5b6cff);
-    color:#fff;box-shadow:0 8px 22px rgba(124,92,255,.35);
-  }
-  .field{margin-bottom:18px}
-  .field label{display:block;font-size:13px;color:#b7c2dc;margin-bottom:9px;letter-spacing:.3px}
-  .field input{
-    width:100%;padding:14px 15px;border-radius:12px;
-    background:rgba(255,255,255,.045);
-    border:1px solid var(--line);
-    color:var(--text);font-size:14.5px;outline:none;transition:.2s;
-  }
-  .field input::placeholder{color:#5f6b88}
-  .field input:focus{border-color:rgba(124,92,255,.7);background:rgba(124,92,255,.08);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
-  .hint{font-size:12px;color:#6f7c99;margin-top:7px;line-height:1.6}
-  .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:8px;
-    border:0;border-radius:12px;cursor:pointer;font-weight:600;transition:.2s;
-    font-size:14.5px;
-  }
-  .btn-primary{
-    width:100%;padding:14px;color:#fff;
-    background:linear-gradient(135deg,var(--accent),#4f7cff 60%,var(--accent-2));
-    box-shadow:0 14px 30px rgba(91,108,255,.35);
-  }
-  .btn-primary:hover{transform:translateY(-1px);box-shadow:0 18px 36px rgba(91,108,255,.45)}
-  .btn-primary:disabled{opacity:.6;cursor:not-allowed;transform:none}
-  .form-error{
-    display:none;margin-bottom:16px;padding:11px 14px;border-radius:11px;
-    background:rgba(255,93,122,.12);border:1px solid rgba(255,93,122,.35);
-    color:#ffb3c1;font-size:13px;line-height:1.6;
-  }
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.5px}
+  .logo-mark{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:18px;
+    background:linear-gradient(135deg,var(--accent),#4f7cff 55%,var(--cyan));box-shadow:0 10px 26px rgba(124,92,255,.4)}
+  .brand-pane h1{margin:0 0 14px;font-size:32px;line-height:1.25}
+  .brand-pane h1 em{font-style:normal;background:linear-gradient(100deg,#c7bcff,var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .brand-pane p{margin:0;color:var(--muted);font-size:14px;line-height:1.85}
+  .brand-points{display:flex;flex-direction:column;gap:12px;margin-top:24px}
+  .brand-points div{display:flex;gap:9px;align-items:center;font-size:13px;color:#c9d2ea}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 12px var(--cyan)}
+  .brand-foot{font-size:12px;color:#6f7c99}
+  .form-pane{padding:46px 40px;display:flex;flex-direction:column;justify-content:center}
+  .tabs{display:flex;gap:6px;padding:5px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:26px}
+  .tabs button{flex:1;padding:11px 0;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
+  .tabs button.active{background:linear-gradient(135deg,var(--accent),#5b6cff);color:#fff;box-shadow:0 8px 22px rgba(124,92,255,.35)}
+  .field{margin-bottom:16px}
+  .field label{display:block;font-size:13px;color:#b7c2dc;margin-bottom:8px}
+  .field input{width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.045);
+    border:1px solid var(--line);color:var(--text);font-size:14.5px;outline:none;transition:.2s}
+  .field input:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
+  .form-error{display:none;margin-bottom:14px;padding:11px 14px;border-radius:11px;font-size:13px;
+    background:rgba(255,93,122,.12);border:1px solid rgba(255,93,122,.35);color:#ffb3c1}
   .form-error.show{display:block}
-  .switch-tip{margin-top:22px;text-align:center;font-size:13px;color:var(--muted)}
-  .switch-tip button{background:none;border:0;color:#a99bff;cursor:pointer;font-size:13px;font-weight:600;padding:0 4px}
+  .switch-tip{margin-top:20px;text-align:center;font-size:13px;color:var(--muted)}
+  .switch-tip button{background:none;border:0;color:#a99bff;cursor:pointer;font-weight:600;padding:0 4px}
 
-  /* ================= 应用主框架 ================= */
+  /* 顶栏 */
   #appView{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
-  .topbar{
-    position:sticky;top:0;z-index:20;
-    display:flex;align-items:center;justify-content:space-between;gap:20px;
-    padding:0 32px;height:68px;
-    background:rgba(8,11,18,.78);
-    backdrop-filter:blur(16px);
-    border-bottom:1px solid var(--line);
-  }
-  .topbar-left{display:flex;align-items:center;gap:30px}
-  .nav{display:flex;gap:6px}
-  .nav button{
-    border:0;background:transparent;color:var(--muted);
-    padding:9px 15px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;transition:.18s;
-  }
-  .nav button:hover{color:#dfe6ff;background:rgba(255,255,255,.05)}
-  .nav button.active{color:#fff;background:var(--accent-soft);box-shadow:inset 0 0 0 1px rgba(124,92,255,.4)}
-  .user-chip{
-    display:flex;align-items:center;gap:10px;padding:7px 8px 7px 7px;
-    border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--line);
-  }
-  .avatar{
-    width:32px;height:32px;border-radius:50%;display:grid;place-items:center;
-    background:linear-gradient(135deg,var(--accent),var(--accent-2));
-    font-size:13px;font-weight:700;color:#fff;text-transform:uppercase;
-  }
-  .user-name{font-size:13.5px;color:#dbe3f7;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .logout-btn{
-    border:0;background:rgba(255,255,255,.07);color:#aab5cf;
-    padding:7px 12px;border-radius:999px;font-size:12.5px;cursor:pointer;transition:.2s;
-  }
+  .topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:24px;height:64px;padding:0 28px;
+    background:rgba(8,11,18,.8);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+  .nav{display:flex;gap:4px;flex:1}
+  .nav a{padding:9px 14px;border-radius:10px;font-size:14px;font-weight:600;color:var(--muted);transition:.18s}
+  .nav a:hover{color:#dfe6ff;background:rgba(255,255,255,.05)}
+  .nav a.active{color:#fff;background:rgba(124,92,255,.16);box-shadow:inset 0 0 0 1px rgba(124,92,255,.4)}
+  .top-right{display:flex;align-items:center;gap:10px}
+  .bell{position:relative;width:38px;height:38px;border-radius:12px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);color:#cfd8f0;font-size:15px;cursor:pointer}
+  .bell .dot-badge{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--danger);box-shadow:0 0 8px var(--danger)}
+  .user-chip{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 5px;border-radius:999px;
+    background:rgba(255,255,255,.05);border:1px solid var(--line)}
+  .avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;
+    background:linear-gradient(135deg,var(--accent),var(--cyan))}
+  .user-name{font-size:13px;color:#dbe3f7;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .logout-btn{border:0;background:rgba(255,255,255,.07);color:#aab5cf;padding:6px 10px;border-radius:999px;font-size:12px;cursor:pointer}
   .logout-btn:hover{background:rgba(255,93,122,.18);color:#ffb3c1}
 
-  main{width:min(1180px,100%);margin:0 auto;padding:38px 24px 80px;flex:1}
+  main{width:min(1200px,100%);margin:0 auto;padding:30px 22px 90px;flex:1}
 
-  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:28px;flex-wrap:wrap}
-  .page-head h2{margin:0 0 8px;font-size:26px;letter-spacing:.6px}
-  .page-head p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.7}
-  .btn-ghost{
-    padding:11px 18px;background:rgba(255,255,255,.06);border:1px solid var(--line-strong);
-    color:#dfe6ff;border-radius:12px;
-  }
+  /* 通用 */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:11px;
+    cursor:pointer;font-weight:600;font-size:13.5px;padding:11px 18px;transition:.18s}
+  .btn-primary{color:#fff;background:linear-gradient(135deg,var(--accent),#4f7cff 60%,var(--cyan));box-shadow:0 12px 26px rgba(91,108,255,.3)}
+  .btn-primary:hover{transform:translateY(-1px)}
+  .btn-ghost{background:rgba(255,255,255,.06);border:1px solid var(--line-strong);color:#dfe6ff}
   .btn-ghost:hover{background:rgba(255,255,255,.1)}
-  .btn-solid{
-    padding:11px 20px;color:#fff;
-    background:linear-gradient(135deg,var(--accent),#4f7cff);
-    box-shadow:0 12px 26px rgba(91,108,255,.32);
-  }
-  .btn-solid:hover{transform:translateY(-1px)}
-  .btn-danger{
-    padding:9px 14px;background:rgba(255,93,122,.12);border:1px solid rgba(255,93,122,.32);color:#ffb3c1;border-radius:10px;font-size:13px;
-  }
-  .btn-danger:hover{background:rgba(255,93,122,.2)}
-  .btn-mini{padding:9px 14px;background:rgba(255,255,255,.07);border:1px solid var(--line);color:#dfe6ff;border-radius:10px;font-size:13px}
-  .btn-mini:hover{background:rgba(255,255,255,.12)}
+  .btn-danger{background:rgba(255,93,122,.12);border:1px solid rgba(255,93,122,.32);color:#ffb3c1}
+  .btn-sm{padding:8px 12px;font-size:12.5px;border-radius:10px}
+  .btn:disabled{opacity:.55;cursor:not-allowed;transform:none}
 
-  /* 用户信息条 */
-  .profile-strip{
-    display:flex;align-items:center;gap:22px;flex-wrap:wrap;
-    padding:22px 26px;margin-bottom:30px;
-    border-radius:var(--radius);
-    background:linear-gradient(120deg,rgba(124,92,255,.16),rgba(34,211,238,.07) 60%,rgba(255,255,255,.03));
-    border:1px solid var(--line);
-  }
-  .profile-strip .big-avatar{
-    width:56px;height:56px;border-radius:18px;display:grid;place-items:center;
-    font-size:22px;font-weight:700;color:#fff;
-    background:linear-gradient(135deg,var(--accent),var(--accent-2));
-    box-shadow:0 12px 28px rgba(124,92,255,.35);
-  }
-  .profile-meta h3{margin:0 0 6px;font-size:18px}
-  .profile-meta span{font-size:12.5px;color:var(--muted)}
-  .metrics{display:flex;gap:14px;margin-left:auto;flex-wrap:wrap}
-  .metric{
-    min-width:104px;padding:12px 18px;border-radius:14px;
-    background:rgba(0,0,0,.22);border:1px solid var(--line);text-align:center;
-  }
-  .metric b{display:block;font-size:22px;letter-spacing:.5px}
-  .metric span{font-size:11.5px;color:var(--muted);letter-spacing:.6px}
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:22px}
+  .page-head h2{margin:0 0 6px;font-size:24px;letter-spacing:.5px}
+  .page-head p{margin:0;color:var(--muted);font-size:13px;line-height:1.7}
 
-  /* 卡片列表 */
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:20px}
-  .card{
-    position:relative;
-    padding:24px;border-radius:var(--radius);
-    background:linear-gradient(170deg,rgba(255,255,255,.055),rgba(255,255,255,.022));
-    border:1px solid var(--line);
-    transition:.22s;display:flex;flex-direction:column;gap:14px;
-  }
-  .card:hover{transform:translateY(-3px);border-color:rgba(124,92,255,.45);box-shadow:0 20px 44px rgba(0,0,0,.45)}
-  .card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-  .cover{
-    width:46px;height:46px;border-radius:14px;flex:none;
-    display:grid;place-items:center;font-size:20px;
-    background:linear-gradient(135deg,rgba(124,92,255,.35),rgba(34,211,238,.25));
-    border:1px solid rgba(255,255,255,.12);
-  }
-  .card h4{margin:0 0 6px;font-size:17px;line-height:1.4}
-  .card .by{font-size:12px;color:var(--muted)}
-  .card .intro{
-    margin:0;color:#b8c3dd;font-size:13.5px;line-height:1.75;
-    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;
-    white-space:pre-wrap;word-break:break-word;
-  }
-  .url-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
-  .url-pill{
-    display:inline-flex;align-items:center;gap:6px;
-    padding:8px 12px;border-radius:10px;font-size:12.5px;
-    background:rgba(34,211,238,.1);border:1px solid rgba(34,211,238,.28);
-    color:#9fe8f5;text-decoration:none;transition:.18s;max-width:100%;
-  }
-  .url-pill:hover{background:rgba(34,211,238,.2);color:#d8fbff}
-  .url-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
-  .card-actions{
-    display:flex;flex-wrap:wrap;gap:10px;align-items:center;
-    padding-top:14px;border-top:1px solid var(--line);margin-top:auto;
-  }
-  .entry-line{font-size:12.5px;color:#8b98b7;margin-top:2px}
-  .btn-play{
-    flex:0 0 auto;white-space:nowrap;
-    display:inline-flex;align-items:center;justify-content:center;gap:6px;
-    padding:11px 18px;border-radius:11px;text-decoration:none;font-size:13.5px;font-weight:600;color:#06121a;
-    background:linear-gradient(135deg,#5eead4,#22d3ee 70%);
-    box-shadow:0 10px 24px rgba(34,211,238,.22);transition:.18s;
-  }
-  .btn-play:hover{transform:translateY(-1px);box-shadow:0 14px 28px rgba(34,211,238,.32)}
-  .card-actions .btn-mini{margin-left:auto}
-  .card-actions .btn-mini + .btn-danger{margin-left:0}
-  .card-actions .btn-mini,.card-actions .btn-danger{flex:0 0 auto;white-space:nowrap}
-  .card-date{font-size:11.5px;color:#6f7c99}
+  /* 首页 hero */
+  .hero{padding:30px;border-radius:22px;border:1px solid var(--line);margin-bottom:28px;
+    background:linear-gradient(130deg,rgba(124,92,255,.2),rgba(34,211,238,.08) 60%,rgba(255,255,255,.03))}
+  .hero h1{margin:0 0 10px;font-size:30px;line-height:1.3}
+  .hero h1 em{font-style:normal;background:linear-gradient(100deg,#c7bcff,var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p{margin:0 0 20px;color:#b9c4dd;font-size:13.5px;line-height:1.8;max-width:620px}
+  .search-inline{display:flex;gap:10px;max-width:620px}
+  .search-inline input{flex:1;padding:13px 15px;border-radius:12px;background:rgba(0,0,0,.28);
+    border:1px solid var(--line);color:var(--text);font-size:14px;outline:none}
+  .search-inline input:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
+  .hero-stats{display:flex;gap:22px;margin-top:20px;flex-wrap:wrap;font-size:12.5px;color:#8f9cba}
+  .hero-stats b{color:#e8eeff;font-size:17px; margin-right:4px}
 
-  /* 卡片：封面、分类、评分 */
-  .card-cover{
-    margin:-24px -24px 0;height:150px;overflow:hidden;border-radius:var(--radius) var(--radius) 0 0;
-    background:linear-gradient(135deg,rgba(124,92,255,.3),rgba(34,211,238,.2));
-    display:flex;align-items:center;justify-content:center;
-  }
-  .card-cover img{width:100%;height:100%;object-fit:cover;display:block}
-  .card-cover .ph{font-size:30px;opacity:.7}
-  .badge-cat{
-    display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:11.5px;
-    color:#c9bdff;background:rgba(124,92,255,.16);border:1px solid rgba(124,92,255,.35);
-  }
-  .rating-line{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#9aa6c2;margin-top:2px}
-  .stars{color:#ffcc66;letter-spacing:1px;font-size:13px}
-  .stars .off{color:rgba(255,255,255,.18)}
-  .entry-line b{color:#dbe3f7;font-weight:600}
+  /* 板块 */
+  .section{margin-bottom:34px}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:14px;margin-bottom:12px}
+  .section-head h3{margin:0;font-size:17px}
+  .section-head .sub{font-size:12px;color:#7c89a8}
+  .section-head a{font-size:12.5px;color:#a99bff}
+  .hscroll{display:grid;grid-auto-flow:column;grid-auto-columns:300px;gap:16px;overflow-x:auto;padding-bottom:10px;scrollbar-width:thin}
+  .hscroll::-webkit-scrollbar{height:8px}
+  .hscroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:8px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px}
 
-  /* 搜索与筛选 */
-  .search-panel{
-    padding:20px;border-radius:var(--radius);border:1px solid var(--line);
-    background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(255,255,255,.02));
-    margin-bottom:24px;display:flex;flex-direction:column;gap:14px;
-  }
-  .search-row{display:flex;gap:10px;flex-wrap:wrap}
-  .search-box{position:relative;flex:1;min-width:220px}
-  .search-box input{
-    width:100%;padding:13px 15px 13px 42px;border-radius:12px;
-    background:rgba(0,0,0,.25);border:1px solid var(--line);color:var(--text);font-size:14px;outline:none;transition:.2s;
-  }
-  .search-box input:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
-  .search-box .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#7b88a8;font-size:14px}
-  .sort-select{
-    padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.25);border:1px solid var(--line);
-    color:#dfe6ff;font-size:13.5px;outline:none;cursor:pointer;
-  }
-  .chips{display:flex;flex-wrap:wrap;gap:8px}
-  .chip{
-    padding:7px 14px;border-radius:999px;font-size:12.5px;cursor:pointer;
-    background:rgba(255,255,255,.05);border:1px solid var(--line);color:#a9b4cf;transition:.18s;
-  }
+  /* 卡片 */
+  .card{display:flex;flex-direction:column;border-radius:var(--radius);overflow:hidden;
+    border:1px solid var(--line);background:linear-gradient(170deg,rgba(255,255,255,.055),rgba(255,255,255,.02));transition:.2s}
+  .card:hover{transform:translateY(-3px);border-color:rgba(124,92,255,.45);box-shadow:0 18px 40px rgba(0,0,0,.45)}
+  .cover{position:relative;display:block;aspect-ratio:16/9;background:linear-gradient(135deg,rgba(124,92,255,.3),rgba(34,211,238,.18));overflow:hidden}
+  .cover img{width:100%;height:100%;object-fit:cover;display:block}
+  .cover .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;opacity:.65}
+  .badge{position:absolute;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:600;backdrop-filter:blur(6px)}
+  .badge.status{left:10px;top:10px;background:rgba(8,11,18,.72);border:1px solid var(--line-strong);color:#dfe6ff}
+  .badge.warn{right:10px;top:10px;background:rgba(255,93,122,.85);color:#fff}
+  .card-body{padding:15px 16px 16px;display:flex;flex-direction:column;gap:9px;flex:1}
+  .card-body h4{margin:0;font-size:16px;line-height:1.4}
+  .card-body h4 a:hover{color:#c9bdff}
+  .by{font-size:11.5px;color:#8b98b7}
+  .by a{color:#a9b4cf}
+  .by a:hover{color:#e2e9ff}
+  .intro{margin:0;font-size:12.8px;line-height:1.7;color:#b8c3dd;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+  .tags{display:flex;flex-wrap:wrap;gap:6px}
+  .tag{font-size:11px;padding:3px 8px;border-radius:999px;color:#a9dff0;
+    background:rgba(34,211,238,.1);border:1px solid rgba(34,211,238,.25)}
+  .tag:hover{background:rgba(34,211,238,.2)}
+  .meta-row{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:#8b98b7;margin-top:auto}
+  .meta-row .stars{color:#ffcc66;letter-spacing:1px}
+  .meta-row .stars .off{color:rgba(255,255,255,.16)}
+  .actions{display:flex;gap:8px;align-items:center;padding-top:11px;border-top:1px solid var(--line);margin-top:4px}
+  .actions .play{flex:1;padding:9px 12px;border-radius:10px;font-size:12.5px;font-weight:700;color:#04121a;
+    background:linear-gradient(135deg,#5eead4,var(--cyan));box-shadow:0 8px 18px rgba(34,211,238,.2);text-align:center}
+  .actions .play:hover{transform:translateY(-1px)}
+  .fav{width:36px;height:36px;flex:none;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.05);
+    color:#8b98b7;font-size:15px;cursor:pointer}
+  .fav.on{color:#ffcc66;border-color:rgba(255,204,102,.45);background:rgba(255,204,102,.12)}
+
+  /* 筛选 */
+  .filters{padding:18px;border-radius:var(--radius);border:1px solid var(--line);background:var(--panel);margin-bottom:20px;
+    display:flex;flex-direction:column;gap:12px}
+  .filter-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .filter-row input[type=search]{flex:1;min-width:200px;padding:12px 14px;border-radius:11px;background:rgba(0,0,0,.26);
+    border:1px solid var(--line);color:var(--text);font-size:13.5px;outline:none}
+  .filter-row select{padding:11px 12px;border-radius:11px;background:rgba(0,0,0,.26);border:1px solid var(--line);
+    color:#dfe6ff;font-size:13px;outline:none;cursor:pointer}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chip{padding:6px 12px;border-radius:999px;font-size:12px;cursor:pointer;color:#a9b4cf;
+    background:rgba(255,255,255,.05);border:1px solid var(--line)}
   .chip:hover{color:#e2e9ff;border-color:var(--line-strong)}
   .chip.active{background:rgba(124,92,255,.22);border-color:rgba(124,92,255,.55);color:#e8e2ff}
-  .result-tip{font-size:12.5px;color:#7c89a8}
+  .chip.tagchip{color:#9fe8f5;border-color:rgba(34,211,238,.28);background:rgba(34,211,238,.08)}
+  .result-tip{font-size:12px;color:#7c89a8}
 
-  /* 发布表单：分类、截图、视频 */
-  .f-select{
-    width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.045);
-    border:1px solid var(--line);color:var(--text);font-size:14px;outline:none;cursor:pointer;
-  }
-  .f-select:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
-  .upload-box{
-    border:1px dashed rgba(124,92,255,.45);border-radius:14px;padding:18px;
-    background:rgba(124,92,255,.06);text-align:center;cursor:pointer;transition:.2s;
-  }
-  .upload-box:hover{background:rgba(124,92,255,.12)}
-  .upload-box b{display:block;font-size:13.5px;color:#c9bdff;margin-bottom:6px}
-  .upload-box span{font-size:11.5px;color:#7c89a8}
-  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-bottom:10px}
-  .shot{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);aspect-ratio:16/10;background:#0b1020}
-  .shot img{width:100%;height:100%;object-fit:cover;display:block}
-  .shot .rm{
-    position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;border:0;
-    background:rgba(8,11,18,.78);color:#ffb3c1;cursor:pointer;font-size:12px;line-height:1;
-  }
-  .shot .rm:hover{background:rgba(255,93,122,.85);color:#fff}
+  /* 我的 */
+  .profile{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:22px;border-radius:var(--radius);
+    border:1px solid var(--line);margin-bottom:22px;
+    background:linear-gradient(120deg,rgba(124,92,255,.16),rgba(34,211,238,.07) 60%,rgba(255,255,255,.03))}
+  .big-avatar{width:56px;height:56px;border-radius:18px;display:grid;place-items:center;font-size:22px;font-weight:700;color:#fff;
+    background:linear-gradient(135deg,var(--accent),var(--cyan));box-shadow:0 12px 28px rgba(124,92,255,.35)}
+  .profile .name h3{margin:0 0 5px;font-size:18px}
+  .profile .name span{font-size:12px;color:var(--muted)}
+  .stats{display:flex;gap:10px;margin-left:auto;flex-wrap:wrap}
+  .stat{min-width:92px;padding:11px 14px;border-radius:14px;text-align:center;background:rgba(0,0,0,.22);border:1px solid var(--line)}
+  .stat b{display:block;font-size:19px}
+  .stat span{font-size:11px;color:var(--muted)}
+  .tabs-bar{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+  .tabs-bar a{padding:9px 15px;border-radius:10px;font-size:13px;font-weight:600;color:var(--muted);
+    border:1px solid transparent}
+  .tabs-bar a.active{color:#fff;background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4)}
 
-  /* 空状态 */
-  .empty{
-    text-align:center;padding:70px 24px;border-radius:var(--radius);
-    border:1px dashed var(--line-strong);background:rgba(255,255,255,.02);
-  }
-  .empty .icon{font-size:38px;margin-bottom:14px;opacity:.85}
-  .empty h3{margin:0 0 8px;font-size:17px}
-  .empty p{margin:0 0 22px;color:var(--muted);font-size:13.5px}
+  table.data{width:100%;border-collapse:collapse;font-size:12.5px}
+  table.data th,table.data td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  table.data th{color:#8b98b7;font-weight:600;font-size:11.5px}
+  table.data td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
 
-  /* 发布表单 */
-  .form-card{
-    max-width:760px;margin:0 auto;padding:32px;
-    border-radius:22px;border:1px solid var(--line);
-    background:linear-gradient(170deg,rgba(255,255,255,.055),rgba(255,255,255,.02));
-    box-shadow:var(--shadow);
-  }
-  .form-card h3{margin:0 0 6px;font-size:20px}
-  .form-card .sub{margin:0 0 28px;color:var(--muted);font-size:13px;line-height:1.7}
-  .f-row{margin-bottom:22px}
-  .f-row > label{display:flex;align-items:center;justify-content:space-between;font-size:13.5px;color:#c8d2ea;margin-bottom:10px}
-  .f-row > label .req{color:#ff8fa4;margin-left:4px}
-  .counter{font-size:11.5px;color:#6f7c99}
-  .f-row input[type="text"],.f-row input[type="url"],.f-row textarea{
-    width:100%;padding:13px 15px;border-radius:12px;
-    background:rgba(255,255,255,.045);border:1px solid var(--line);
-    color:var(--text);font-size:14px;outline:none;transition:.2s;
-  }
-  .f-row textarea{min-height:120px;resize:vertical;line-height:1.7}
-  .f-row input::placeholder,.f-row textarea::placeholder{color:#5f6b88}
-  .f-row input:focus,.f-row textarea:focus{
-    border-color:rgba(124,92,255,.7);background:rgba(124,92,255,.08);box-shadow:0 0 0 4px rgba(124,92,255,.12);
-  }
-  .url-row{display:flex;gap:10px;margin-bottom:10px;align-items:center}
-  .url-row .label-input{flex:0 0 118px}
+  /* 表单 */
+  .form-card{max-width:760px;margin:0 auto;padding:28px;border-radius:22px;border:1px solid var(--line);
+    background:linear-gradient(170deg,rgba(255,255,255,.055),rgba(255,255,255,.02));box-shadow:0 20px 50px rgba(0,0,0,.4)}
+  .form-card h3{margin:0 0 6px;font-size:19px}
+  .form-card .sub{margin:0 0 24px;color:var(--muted);font-size:12.5px;line-height:1.7}
+  .f-row{margin-bottom:20px}
+  .f-row > label{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#c8d2ea;margin-bottom:9px}
+  .req{color:#ff8fa4;margin-left:3px}
+  .counter{font-size:11px;color:#6f7c99}
+  .f-row input[type=text],.f-row input[type=url],.f-row textarea,.f-row select{width:100%;padding:12px 14px;border-radius:12px;
+    background:rgba(255,255,255,.045);border:1px solid var(--line);color:var(--text);font-size:13.5px;outline:none;transition:.2s}
+  .f-row textarea{min-height:110px;resize:vertical;line-height:1.7}
+  .f-row input:focus,.f-row textarea:focus,.f-row select:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
+  .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .url-row{display:flex;gap:8px;margin-bottom:9px;align-items:center}
+  .url-row .label-input{flex:0 0 110px}
   .url-row .url-input{flex:1}
-  .url-row input{padding:12px 13px !important;font-size:13.5px !important}
-  .icon-btn{
-    flex:none;width:40px;height:40px;border-radius:11px;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);color:#9aa6c2;cursor:pointer;font-size:16px;line-height:1;
-  }
-  .icon-btn:hover{background:rgba(255,93,122,.16);color:#ffb3c1;border-color:rgba(255,93,122,.35)}
-  .add-url{
-    display:inline-flex;align-items:center;gap:8px;margin-top:4px;
-    padding:9px 14px;border-radius:10px;cursor:pointer;font-size:13px;
-    background:rgba(124,92,255,.12);border:1px dashed rgba(124,92,255,.45);color:#b9adff;
-  }
-  .add-url:hover{background:rgba(124,92,255,.2)}
-  .form-actions{display:flex;gap:12px;justify-content:flex-end;margin-top:30px;padding-top:24px;border-top:1px solid var(--line)}
+  .icon-btn{flex:none;width:40px;height:40px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.05);
+    color:#9aa6c2;cursor:pointer;font-size:15px}
+  .icon-btn:hover{background:rgba(255,93,122,.16);color:#ffb3c1}
+  .add-url{display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border-radius:10px;cursor:pointer;font-size:12.5px;
+    background:rgba(124,92,255,.12);border:1px dashed rgba(124,92,255,.45);color:#b9adff}
+  .upload-box{display:block;border:1px dashed rgba(124,92,255,.45);border-radius:14px;padding:16px;text-align:center;
+    background:rgba(124,92,255,.06);cursor:pointer}
+  .upload-box b{display:block;font-size:13px;color:#c9bdff;margin-bottom:4px}
+  .upload-box span{font-size:11px;color:#7c89a8}
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:9px;margin-bottom:9px}
+  .shot{position:relative;border-radius:11px;overflow:hidden;border:1px solid var(--line);aspect-ratio:16/10;background:#0b1020}
+  .shot img{width:100%;height:100%;object-fit:cover;display:block}
+  .shot .rm{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;border:0;font-size:11px;
+    background:rgba(8,11,18,.78);color:#ffb3c1;cursor:pointer}
+  .form-actions{display:flex;gap:10px;justify-content:flex-end;padding-top:20px;border-top:1px solid var(--line);margin-top:26px}
 
-  /* Toast */
-  #toast{
-    position:fixed;left:50%;bottom:38px;transform:translate(-50%,20px);
-    padding:13px 22px;border-radius:12px;font-size:13.5px;
-    background:rgba(20,25,40,.96);border:1px solid var(--line-strong);
-    color:#e8eeff;box-shadow:0 18px 40px rgba(0,0,0,.5);
-    opacity:0;pointer-events:none;transition:.25s;z-index:100;
-  }
+  .empty{text-align:center;padding:56px 22px;border-radius:var(--radius);border:1px dashed var(--line-strong);background:rgba(255,255,255,.02)}
+  .empty .icon{font-size:34px;margin-bottom:12px;opacity:.85}
+  .empty h3{margin:0 0 8px;font-size:16px}
+  .empty p{margin:0 0 18px;color:var(--muted);font-size:13px}
+
+  .notice-list{display:flex;flex-direction:column;gap:10px}
+  .notice{padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--panel);display:flex;gap:12px;align-items:center}
+  .notice.unread{border-color:rgba(124,92,255,.45);background:rgba(124,92,255,.1)}
+  .notice .txt{flex:1;font-size:13px;line-height:1.6}
+  .notice time{font-size:11px;color:#7c89a8}
+
+  #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,16px);padding:12px 20px;border-radius:12px;font-size:13px;
+    background:rgba(20,25,40,.96);border:1px solid var(--line-strong);color:#e8eeff;box-shadow:0 18px 40px rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;transition:.25s;z-index:100}
   #toast.show{opacity:1;transform:translate(-50%,0)}
   #toast.ok{border-color:rgba(61,220,151,.5)}
   #toast.err{border-color:rgba(255,93,122,.55)}
@@ -412,112 +252,88 @@
   @media (max-width:900px){
     .auth-shell{grid-template-columns:1fr}
     .brand-pane{display:none}
-    .form-pane{padding:42px 28px}
-    .topbar{padding:0 16px;height:62px}
-    .nav{gap:2px}
-    .nav button{padding:8px 10px;font-size:13px}
-    .user-name{display:none}
-    main{padding:26px 16px 70px}
-    .form-card{padding:24px 20px}
-    .url-row{flex-wrap:wrap}
-    .url-row .label-input{flex:1 1 100%}
-    .url-row .url-input{flex:1 1 70%}
+    .form-pane{padding:38px 24px}
   }
-  @media (max-width:640px){
-    .topbar{height:58px;padding:0 12px;gap:8px}
-    .topbar-left{gap:10px;min-width:0}
+  @media (max-width:720px){
+    .topbar{padding:0 12px;gap:10px;height:58px}
+    .nav a{padding:7px 9px;font-size:12.5px}
     .logo span{display:none}
-    .logo-mark{width:34px;height:34px;border-radius:11px;font-size:16px}
-    .nav{gap:0;overflow-x:auto;scrollbar-width:none}
-    .nav::-webkit-scrollbar{display:none}
-    .nav button{padding:7px 8px;font-size:12.5px;white-space:nowrap}
-    .user-chip{padding:4px;gap:6px;flex:none}
-    .avatar{width:28px;height:28px;font-size:12px}
-    .logout-btn{padding:6px 9px;font-size:12px;white-space:nowrap}
-    main{padding:22px 14px 60px}
-    .page-head h2{font-size:22px}
-    .profile-strip{padding:18px 18px;gap:16px}
-    .profile-strip .big-avatar{width:48px;height:48px;font-size:19px;border-radius:15px}
-    .metrics{width:100%;margin-left:0;gap:10px}
-    .metric{flex:1;min-width:0}
-    .grid{grid-template-columns:1fr;gap:16px}
-    .card{padding:20px}
-    .card-actions{gap:8px}
-    .card-actions .btn-play{width:100%}
-    .card-actions .btn-mini{margin-left:0;flex:1 1 0}
-    .card-actions .btn-danger{flex:1 1 0}
-    .form-card{padding:20px 16px;border-radius:18px}
-    .form-actions{flex-direction:column-reverse}
-    .form-actions .btn{width:100%;padding:13px}
+    .logo-mark{width:32px;height:32px;font-size:15px}
+    .user-name{display:none}
+    main{padding:20px 13px 70px}
+    .hero{padding:22px 18px}
+    .hero h1{font-size:23px}
+    .hscroll{grid-auto-columns:264px}
+    .grid{grid-template-columns:1fr;gap:14px}
+    .two-col{grid-template-columns:1fr}
+    .stats{width:100%;margin-left:0}
+    .stat{flex:1;min-width:0;padding:9px 8px}
+    .actions .play{flex:1}
+    .form-card{padding:20px 16px}
   }
 </style>
 </head>
 <body>
 
-<!-- ================= 登录 / 注册 ================= -->
-<div id="authView">
+<!-- 登录 -->
+<div id="authView" class="hidden">
   <div class="auth-shell">
     <div class="brand-pane">
       <div class="logo"><div class="logo-mark">🎮</div><span>GAMEHUB</span></div>
-      <div class="brand-copy">
-        <h1>把作品放上<br /><em>属于你的页面</em></h1>
-        <p>一个轻量的游戏发布平台。注册账号，进入用户中心，填写游戏名、简介与多个访问网址，几秒钟完成一次发布。</p>
+      <div>
+        <h1>把作品放上<br /><em>属于它的位置</em></h1>
+        <p>轻量的独立游戏发布平台。发布作品、收集真实评分与评论，让好作品被看见，而不是被埋在列表底部。</p>
         <div class="brand-points">
-          <div><span class="dot"></span>账号密码登录，数据保存在自己的服务器</div>
-          <div><span class="dot"></span>游戏名 + 简介 + 多个网址，随填随发</div>
-          <div><span class="dot"></span>发布记录可随时编辑与下架</div>
+          <div><span class="dot"></span>搜索、分类、标签与多种排序</div>
+          <div><span class="dot"></span>收藏、关注作者、更新提醒</div>
+          <div><span class="dot"></span>外链健康检查，死链自动降权</div>
         </div>
       </div>
-      <div class="brand-foot">GameHub · Node.js 原生服务，零第三方依赖</div>
+      <div class="brand-foot">GameHub v2 · Node.js 原生服务，零第三方依赖</div>
     </div>
-
     <div class="form-pane">
       <div class="tabs">
         <button id="tabLogin" class="active" type="button">登录</button>
         <button id="tabRegister" type="button">注册</button>
       </div>
-
       <div id="authError" class="form-error"></div>
-
       <form id="authForm" autocomplete="on">
         <div class="field">
           <label for="username">账号名</label>
-          <input id="username" name="username" type="text" placeholder="3-20 位，中英文 / 数字 / 下划线" autocomplete="username" maxlength="20" />
+          <input id="username" name="username" type="text" maxlength="20" placeholder="3-20 位，中英文 / 数字 / 下划线" autocomplete="username" />
         </div>
         <div class="field">
           <label for="password">密码</label>
-          <input id="password" name="password" type="password" placeholder="至少 6 位" autocomplete="current-password" maxlength="64" />
+          <input id="password" name="password" type="password" maxlength="64" placeholder="至少 6 位" autocomplete="current-password" />
         </div>
         <div class="field hidden" id="confirmField">
           <label for="confirm">确认密码</label>
-          <input id="confirm" name="confirm" type="password" placeholder="再输入一次密码" autocomplete="new-password" maxlength="64" />
+          <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
         </div>
-        <button class="btn btn-primary" id="authSubmit" type="submit">进入 GameHub</button>
+        <button class="btn btn-primary" id="authSubmit" type="submit" style="width:100%;padding:13px">进入 GameHub</button>
       </form>
-
-      <div class="switch-tip">
-        <span id="switchText">还没有账号？</span>
-        <button id="switchBtn" type="button">立即注册</button>
-      </div>
+      <div class="switch-tip"><span id="switchText">还没有账号？</span><button id="switchBtn" type="button">立即注册</button></div>
     </div>
   </div>
 </div>
 
-<!-- ================= 应用 ================= -->
+<!-- 应用 -->
 <div id="appView" class="hidden">
   <header class="topbar">
-    <div class="topbar-left">
-      <div class="logo"><div class="logo-mark">🎮</div><span>GAMEHUB</span></div>
-      <nav class="nav">
-        <button data-view="center" class="active" type="button">用户中心</button>
-        <button data-view="all" type="button">全部游戏</button>
-        <button data-view="publish" type="button">发布游戏</button>
-      </nav>
-    </div>
-    <div class="user-chip">
-      <div class="avatar" id="navAvatar">U</div>
-      <span class="user-name" id="navName">—</span>
-      <button class="logout-btn" id="logoutBtn" type="button">退出</button>
+    <a class="logo" href="#/home"><div class="logo-mark">🎮</div><span>GAMEHUB</span></a>
+    <nav class="nav">
+      <a href="#/home" data-nav="home">首页</a>
+      <a href="#/browse" data-nav="browse">发现</a>
+      <a href="#/me" data-nav="me">我的</a>
+      <a href="#/new" data-nav="new">发布</a>
+    </nav>
+    <div class="top-right">
+      <button class="bell" id="bellBtn" type="button" title="通知">🔔</button>
+      <div class="user-chip">
+        <div class="avatar" id="navAvatar">U</div>
+        <span class="user-name" id="navName">—</span>
+        <button class="logout-btn" id="logoutBtn" type="button">退出</button>
+      </div>
     </div>
   </header>
   <main id="page"></main>
@@ -531,45 +347,41 @@
 
   const state = {
     user: null,
-    gameCount: 0,
-    view: 'center',
-    editingGame: null,
+    meta: { categories: [], statuses: [], hotTags: [] },
+    unread: 0,
     authMode: 'login',
-    myGames: [],
-    allGames: [],
-    categories: [],
-    filters: { q: '', category: '全部', sort: 'new' }
+    filters: { q: '', category: '全部', tag: '', status: '', sort: 'new', archived: false },
+    browseGames: [],
+    browsePage: 1,
+    browseTotal: 0
   };
 
   const $ = (id) => document.getElementById(id);
+  const page = $('page');
   const authView = $('authView');
   const appView = $('appView');
-  const page = $('page');
 
-  /* ---------- 基础工具 ---------- */
-  function escapeHTML(str) {
-    return String(str == null ? '' : str)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
+  /* ---------- 基础 ---------- */
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
   let toastTimer = null;
-  function toast(message, type) {
+  function toast(msg, type) {
     const el = $('toast');
-    el.textContent = message;
+    el.textContent = msg;
     el.className = 'show ' + (type || '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.className = ''; }, 2600);
   }
 
-  async function api(path, options) {
-    const opts = Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {});
-    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-    const res = await fetch(path, opts);
+  async function api(path, opts) {
+    const o = Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts || {});
+    if (o.body && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+    const res = await fetch(path, o);
     let data = {};
     try { data = await res.json(); } catch (e) { data = { ok: false, message: '服务器返回异常' }; }
-    if (res.status === 401 && path !== '/api/me' && path !== '/api/login' && path !== '/api/register') {
-      // 登录态过期：立刻回到登录页，业务层只负责提示
+    if (res.status === 401 && path.indexOf('/api/me') !== 0 && path.indexOf('/api/login') !== 0 && path.indexOf('/api/register') !== 0) {
       backToLogin('登录已失效，请重新登录');
     }
     if (!res.ok || data.ok === false) {
@@ -580,33 +392,94 @@
     return data;
   }
 
-  const DRAFT_KEY = 'gamehub_draft_v1';
-  function saveDraft(draft) {
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch (e) {}
-  }
-  function takeDraft() {
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY);
-      if (!raw) return null;
-      localStorage.removeItem(DRAFT_KEY);
-      const d = JSON.parse(raw);
-      if (!d || (!d.title && !d.intro)) return null;
-      return d;
-    } catch (e) { return null; }
-  }
-
-  function formatDate(iso) {
+  function fmtDate(iso) {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return '';
     const p = (n) => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
+  function ago(iso) {
+    const t = new Date(iso).getTime();
+    if (!t) return '';
+    const d = Math.floor((Date.now() - t) / 1000);
+    if (d < 60) return '刚刚';
+    if (d < 3600) return Math.floor(d / 60) + ' 分钟前';
+    if (d < 86400) return Math.floor(d / 3600) + ' 小时前';
+    if (d < 86400 * 30) return Math.floor(d / 86400) + ' 天前';
+    return fmtDate(iso).slice(0, 10);
+  }
+  const firstChar = (name) => String(name || 'U').trim().charAt(0).toUpperCase();
 
-  function firstChar(name) {
-    return (name || 'U').trim().charAt(0).toUpperCase();
+  function stars(avg) {
+    const n = Math.round(Number(avg) || 0);
+    let s = '';
+    for (let i = 1; i <= 5; i++) s += i <= n ? '★' : '<span class="off">★</span>';
+    return '<span class="stars">' + s + '</span>';
   }
 
-  /* ---------- 登录 / 注册 ---------- */
+  function ratingHTML(g) {
+    const r = g.rating || { avg: 0, count: 0 };
+    if (!r.count) return '<span>暂无评分</span>';
+    if (r.low) return stars(r.avg) + '<span>' + r.avg.toFixed(1) + '（' + r.count + ' 人，样本少）</span>';
+    return stars(r.avg) + '<span>' + r.avg.toFixed(1) + '（' + r.count + '）</span>';
+  }
+
+  /* ---------- 卡片 ---------- */
+  function card(g) {
+    const cover = g.cover
+      ? '<img src="' + esc(g.cover) + '" alt="' + esc(g.title) + '" loading="lazy" />'
+      : '<span class="ph">🎮</span>';
+    const tags = (g.tags || []).slice(0, 3).map((t) =>
+      '<a class="tag" href="#/browse?tag=' + encodeURIComponent(t) + '">' + esc(t) + '</a>').join('');
+    const manage = g.canManage
+      ? '<button class="icon-btn btn-sm" data-edit="' + g.id + '" type="button" title="编辑">✎</button>' +
+        '<button class="icon-btn btn-sm" data-del="' + g.id + '" type="button" title="下架">✕</button>'
+      : '';
+    return '<article class="card">' +
+      '<a class="cover" href="/play.html?id=' + g.id + '">' + cover +
+        '<span class="badge status">' + esc(g.status) + '</span>' +
+        (g.broken ? '<span class="badge warn">链接失效</span>' : '') +
+        (g.archived ? '<span class="badge status" style="left:auto;right:10px;top:38px">已归档</span>' : '') +
+      '</a>' +
+      '<div class="card-body">' +
+        '<h4><a href="/play.html?id=' + g.id + '">' + esc(g.title) + '</a></h4>' +
+        '<div class="by">by <a href="#/u/' + g.owner.id + '">' + esc(g.owner.name) + '</a> · ' + ago(g.updatedAt) + '</div>' +
+        '<p class="intro">' + esc(g.intro) + '</p>' +
+        (tags ? '<div class="tags">' + tags + '</div>' : '') +
+        '<div class="meta-row">' + ratingHTML(g) +
+          '<span>👁 ' + g.views + '</span><span>★ ' + g.favoriteCount + '</span><span>💬 ' + g.commentCount + '</span>' +
+        '</div>' +
+        '<div class="actions">' +
+          '<a class="play" href="/play.html?id=' + g.id + '">进入 / 开始</a>' +
+          '<button class="fav' + (g.favorited ? ' on' : '') + '" data-fav="' + g.id + '" type="button" title="收藏">' +
+            (g.favorited ? '★' : '☆') + '</button>' +
+          manage +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }
+
+  const gridHTML = (list) => '<div class="grid">' + list.map(card).join('') + '</div>';
+
+  /* ---------- 顶栏 / 登录 ---------- */
+  function renderTop() {
+    const name = (state.user && state.user.username) || '—';
+    $('navName').textContent = name;
+    $('navAvatar').textContent = firstChar(name);
+    const bell = $('bellBtn');
+    const old = bell.querySelector('.dot-badge');
+    if (old) old.remove();
+    if (state.unread > 0) {
+      const dot = document.createElement('span');
+      dot.className = 'dot-badge';
+      bell.appendChild(dot);
+    }
+  }
+
+  function setActiveNav(key) {
+    document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
+  }
+
   function setAuthMode(mode) {
     state.authMode = mode;
     const isLogin = mode === 'login';
@@ -617,15 +490,6 @@
     $('switchText').textContent = isLogin ? '还没有账号？' : '已经有账号？';
     $('switchBtn').textContent = isLogin ? '立即注册' : '去登录';
     $('password').setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password');
-    hideAuthError();
-  }
-
-  function showAuthError(message) {
-    const el = $('authError');
-    el.textContent = message;
-    el.classList.add('show');
-  }
-  function hideAuthError() {
     $('authError').classList.remove('show');
   }
 
@@ -635,344 +499,402 @@
 
   $('authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    hideAuthError();
+    const errBox = $('authError');
+    errBox.classList.remove('show');
     const username = $('username').value.trim();
     const password = $('password').value;
-    const confirm = $('confirm').value;
-
-    if (!username) return showAuthError('请填写账号名');
-    if (!password) return showAuthError('请填写密码');
-
-    if (state.authMode === 'register') {
-      if (password.length < 6) return showAuthError('密码至少 6 位');
-      if (password !== confirm) return showAuthError('两次输入的密码不一致');
+    if (!username) return (errBox.textContent = '请填写账号名', errBox.classList.add('show'));
+    if (!password) return (errBox.textContent = '请填写密码', errBox.classList.add('show'));
+    if (state.authMode === 'register' && password !== $('confirm').value) {
+      return (errBox.textContent = '两次输入的密码不一致', errBox.classList.add('show'));
     }
-
     const btn = $('authSubmit');
     btn.disabled = true;
-    btn.textContent = state.authMode === 'login' ? '登录中…' : '注册中…';
     try {
-      const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', {
-        method: 'POST',
-        body: { username, password }
-      });
+      const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body: { username, password } });
       state.user = data.user;
       $('authForm').reset();
       await enterApp();
     } catch (err) {
-      showAuthError(err.message);
+      errBox.textContent = err.message;
+      errBox.classList.add('show');
     } finally {
       btn.disabled = false;
       btn.textContent = state.authMode === 'login' ? '进入 GameHub' : '注册并进入';
     }
   });
 
-  /* ---------- 进入应用 ---------- */
-  async function loadMeta() {
-    try {
-      const meta = await api('/api/meta');
-      state.categories = meta.categories || [];
-    } catch (e) {
-      state.categories = ['动作', '射击', '角色扮演', '策略', '休闲', '冒险', '模拟', '竞速', '解谜', '体育', '其他'];
-    }
-  }
-
-  async function enterApp() {
-    authView.classList.add('hidden');
-    appView.classList.remove('hidden');
-    await loadMeta();
-    renderNavUser();
-    state.view = 'center';
-    setActiveNav('center');
-    await loadCenter();
-    // 登录态失效前正在填写的发布草稿，登录后自动带回
-    try {
-      if (localStorage.getItem(DRAFT_KEY)) {
-        state.editingGame = null;
-        setActiveNav('publish');
-        renderPublish();
-        toast('已恢复上次未发布的草稿', 'ok');
-      }
-    } catch (e) {}
-  }
-
-  function renderNavUser() {
-    const name = (state.user && state.user.username) || '—';
-    $('navName').textContent = name;
-    $('navAvatar').textContent = firstChar(name);
-  }
-
-  function setActiveNav(view) {
-    document.querySelectorAll('.nav button').forEach((b) => {
-      b.classList.toggle('active', b.dataset.view === view);
-    });
-  }
-
-  document.querySelectorAll('.nav button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const view = btn.dataset.view;
-      state.editingGame = null;
-      setActiveNav(view);
-      if (view === 'center') loadCenter();
-      else if (view === 'all') loadAll();
-      else if (view === 'publish') { state.view = 'publish'; renderPublish(); }
-    });
-  });
-
-  $('logoutBtn').addEventListener('click', async () => {
-    try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
+  function backToLogin(message) {
     state.user = null;
-    state.myGames = [];
-    state.allGames = [];
     appView.classList.add('hidden');
     authView.classList.remove('hidden');
     setAuthMode('login');
-    toast('已退出登录');
+    if (message) {
+      $('authError').textContent = message;
+      $('authError').classList.add('show');
+    }
+  }
+
+  $('logoutBtn').addEventListener('click', async () => {
+    try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
+    backToLogin('');
+    location.hash = '#/home';
   });
 
-  /* ---------- 用户中心 ---------- */
-  async function loadCenter() {
-    state.view = 'center';
-    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
+  $('bellBtn').addEventListener('click', () => { location.hash = '#/notifications'; });
+
+  /* ---------- 路由 ---------- */
+  function route() {
+    if (!state.user) return;
+    const raw = (location.hash || '#/home').slice(1);
+    const qi = raw.indexOf('?');
+    const path = qi >= 0 ? raw.slice(0, qi) : raw;
+    const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : '');
+    const parts = path.split('/').filter(Boolean);
+
+    if (parts[0] === 'browse') {
+      setActiveNav('browse');
+      if (params.get('tag')) state.filters.tag = params.get('tag');
+      if (params.has('q')) state.filters.q = params.get('q');
+      return renderBrowse();
+    }
+    if (parts[0] === 'me') {
+      setActiveNav('me');
+      return renderMe(params.get('tab') || 'games');
+    }
+    if (parts[0] === 'new') {
+      setActiveNav('new');
+      return renderPublish(null);
+    }
+    if (parts[0] === 'edit' && parts[1]) {
+      setActiveNav('new');
+      return openEdit(parts[1]);
+    }
+    if (parts[0] === 'u' && parts[1]) return renderAuthor(parts[1]);
+    if (parts[0] === 'notifications') return renderNotifications();
+    setActiveNav('home');
+    return renderHome();
+  }
+
+  window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+
+  /* ---------- 首页 ---------- */
+  async function renderHome() {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载首页…</p></div>';
     try {
-      const [me, games] = await Promise.all([
-        api('/api/me'),
-        api('/api/games?mine=1')
-      ]);
-      state.user = me.user;
-      state.gameCount = me.gameCount;
-      state.myGames = games.games;
-      renderNavUser();
-      renderCenter();
+      const data = await api('/api/discover');
+      const s = data.stats || {};
+      let html = '<section class="hero">' +
+        '<h1>发现好作品，<em>别让它沉底</em></h1>' +
+        '<p>GameHub 收录独立游戏与网页小游戏。按分类、标签与评分浏览，关注喜欢的作者，有新作时第一时间收到提醒。</p>' +
+        '<div class="search-inline">' +
+          '<input id="heroSearch" type="search" placeholder="搜游戏名、作者、标签…" />' +
+          '<button class="btn btn-primary" id="heroSearchBtn" type="button">搜索</button>' +
+        '</div>' +
+        '<div class="hero-stats">' +
+          '<span><b>' + (s.games || 0) + '</b>在架作品</span>' +
+          '<span><b>' + (s.users || 0) + '</b>位作者与玩家</span>' +
+          '<span><b>' + (s.ratings || 0) + '</b>条真实评分</span>' +
+        '</div>' +
+      '</section>';
+
+      if (data.feed && data.feed.length) {
+        html += '<section class="section"><div class="section-head"><div><h3>关注动态</h3><div class="sub">你关注的作者最近的作品</div></div></div>' +
+          '<div class="hscroll">' + data.feed.map(card).join('') + '</div></section>';
+      }
+
+      (data.sections || []).forEach((sec) => {
+        if (!sec.games.length) return;
+        html += '<section class="section">' +
+          '<div class="section-head"><div><h3>' + esc(sec.title) + '</h3><div class="sub">' + esc(sec.sub) + '</div></div>' +
+          '<a href="#/browse?sort=' + (sec.key === 'top' ? 'rating' : sec.key === 'updated' ? 'updated' : 'new') + '">查看全部 →</a></div>' +
+          '<div class="hscroll">' + sec.games.map(card).join('') + '</div></section>';
+      });
+
+      page.innerHTML = html;
+      const go = () => {
+        const v = $('heroSearch').value.trim();
+        state.filters = { q: v, category: '全部', tag: '', status: '', sort: 'new', archived: false };
+        location.hash = '#/browse?q=' + encodeURIComponent(v);
+      };
+      $('heroSearchBtn').addEventListener('click', go);
+      $('heroSearch').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     } catch (err) {
-      if (err.status === 401) return backToLogin('登录状态已失效，请重新登录');
-      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + escapeHTML(err.message) + '</p></div>';
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
     }
   }
 
-  function starsHTML(avg) {
-    const full = Math.round(Number(avg) || 0);
-    let out = '';
-    for (let i = 1; i <= 5; i++) out += i <= full ? '★' : '<span class="off">★</span>';
-    return '<span class="stars">' + out + '</span>';
-  }
-
-  function gameCard(game, opts) {
-    const count = game.entryCount != null ? game.entryCount : 0;
-    const playHref = '/play.html?id=' + encodeURIComponent(game.id);
-    const cover = game.cover
-      ? '<img src="' + escapeHTML(game.cover) + '" alt="' + escapeHTML(game.title) + ' 截图" loading="lazy" />'
-      : '<div class="ph">🎮</div>';
-
-    const rating = game.rating || { avg: 0, count: 0 };
-    const ratingText = rating.count
-      ? starsHTML(rating.avg) + ' <span>' + rating.avg.toFixed(1) + '（' + rating.count + '）</span>'
-      : '<span style="color:#6f7c99">暂无评分</span>';
-
-    const manage = game.canManage
-      ? '<button class="btn btn-mini" data-action="edit" data-id="' + game.id + '" type="button">编辑</button>' +
-        '<button class="btn btn-danger" data-action="delete" data-id="' + game.id + '" type="button">下架</button>'
-      : '';
-
-    return '<article class="card">' +
-      '<div class="card-cover">' + cover + '</div>' +
-      '<div class="card-top">' +
-        '<span class="badge-cat">' + escapeHTML(game.category || '其他') + '</span>' +
-        '<div class="card-date">' + formatDate(game.createdAt) + '</div>' +
-      '</div>' +
-      '<div>' +
-        '<h4>' + escapeHTML(game.title) + '</h4>' +
-        '<div class="by">发布者 · ' + escapeHTML(game.ownerName) + '</div>' +
-      '</div>' +
-      '<p class="intro">' + escapeHTML(game.intro) + '</p>' +
-      '<div class="rating-line">' + ratingText + '<span>· 💬 ' + (game.commentCount || 0) + '</span></div>' +
-      '<div class="entry-line">🎮 共 <b>' + count + '</b> 个游戏入口' + (game.canManage ? ' · 仅你可编辑' : '') + '</div>' +
-      '<div class="card-actions">' +
-        '<a class="btn btn-play" href="' + playHref + '" target="_blank" rel="noopener">▶ 开始游戏</a>' +
-        manage +
-      '</div>' +
-    '</article>';
-  }
-
-  function renderCenter() {
-    const joined = state.user && state.user.createdAt ? formatDate(state.user.createdAt) : '';
-    let html = '' +
-      '<div class="page-head">' +
-        '<div>' +
-          '<h2>用户中心</h2>' +
-          '<p>管理你的游戏作品，随时补充访问网址或下架内容。</p>' +
-        '</div>' +
-        '<button class="btn btn-solid" data-goto="publish" type="button">＋ 发布游戏</button>' +
-      '</div>' +
-      '<div class="profile-strip">' +
-        '<div class="big-avatar">' + escapeHTML(firstChar(state.user.username)) + '</div>' +
-        '<div class="profile-meta">' +
-          '<h3>' + escapeHTML(state.user.username) + '</h3>' +
-          '<span>加入时间 ' + (joined || '—') + ' · 账号 ID ' + escapeHTML(String(state.user.id).slice(0, 8)) + '</span>' +
-        '</div>' +
-        '<div class="metrics">' +
-          '<div class="metric"><b>' + state.myGames.length + '</b><span>我的游戏</span></div>' +
-          '<div class="metric"><b>' + state.myGames.reduce((n, g) => n + (g.entryCount != null ? g.entryCount : (g.urls || []).length), 0) + '</b><span>发布网址</span></div>' +
-        '</div>' +
-      '</div>';
-
-    if (state.myGames.length === 0) {
-      html += '<div class="empty">' +
-        '<div class="icon">🚀</div>' +
-        '<h3>还没有发布任何游戏</h3>' +
-        '<p>填写游戏名、简介和访问网址，一分钟内就能上线你的第一个作品。</p>' +
-        '<button class="btn btn-solid" data-goto="publish" type="button">发布第一款游戏</button>' +
-      '</div>';
-    } else {
-      html += '<div class="grid">' + state.myGames.map((g) => gameCard(g)).join('') + '</div>';
-    }
-
-    page.innerHTML = html;
-    bindCardEvents();
-  }
-
-  /* ---------- 全部游戏 ---------- */
-  async function loadAll() {
-    state.view = 'all';
-    state.filters = state.filters || { q: '', category: '全部', sort: 'new' };
-    renderAllShell();
-    await fetchAll();
-  }
-
-  function renderAllShell() {
-    const cats = ['全部'].concat(state.categories || []);
-    page.innerHTML = '' +
-      '<div class="page-head">' +
-        '<div><h2>全部游戏</h2><p>搜索游戏名、简介或发布者，也可以按分类筛选。</p></div>' +
-        '<button class="btn btn-solid" data-goto="publish" type="button">＋ 发布游戏</button>' +
-      '</div>' +
-      '<div class="search-panel">' +
-        '<div class="search-row">' +
-          '<div class="search-box">' +
-            '<span class="ico">🔍</span>' +
-            '<input id="searchInput" type="search" placeholder="搜索游戏名 / 简介 / 发布者…" value="' + escapeHTML(state.filters.q) + '" />' +
-          '</div>' +
-          '<select id="sortSelect" class="sort-select">' +
+  /* ---------- 发现 ---------- */
+  function renderBrowse() {
+    const cats = ['全部'].concat(state.meta.categories || []);
+    const statuses = ['全部状态'].concat(state.meta.statuses || []);
+    page.innerHTML =
+      '<div class="page-head"><div><h2>发现游戏</h2><p>关键词、分类、标签、状态自由组合，排序多样化，冷门作品也能被翻到。</p></div>' +
+      '<button class="btn btn-primary" data-goto-new type="button">＋ 发布游戏</button></div>' +
+      '<div class="filters">' +
+        '<div class="filter-row">' +
+          '<input id="qInput" type="search" placeholder="搜索游戏名 / 简介 / 作者 / 标签…" value="' + esc(state.filters.q) + '" />' +
+          '<select id="sortSel">' +
             '<option value="new">最新发布</option>' +
+            '<option value="updated">最近更新</option>' +
             '<option value="rating">评分最高</option>' +
-            '<option value="comments">评论最多</option>' +
+            '<option value="hot">近期热门</option>' +
+            '<option value="favorite">收藏最多</option>' +
+            '<option value="random">随机推荐</option>' +
           '</select>' +
+          '<select id="statusSel">' + statuses.map((s) =>
+            '<option value="' + esc(s === '全部状态' ? '' : s) + '"' + ((state.filters.status || '') === (s === '全部状态' ? '' : s) ? ' selected' : '') + '>' + esc(s) + '</option>').join('') +
+          '</select>' +
+          '<label class="result-tip" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="archivedChk"' + (state.filters.archived ? ' checked' : '') + '/>显示已归档</label>' +
         '</div>' +
-        '<div class="chips" id="catChips">' +
-          cats.map((c) => '<button class="chip' + (c === state.filters.category ? ' active' : '') + '" data-cat="' + escapeHTML(c) + '" type="button">' + escapeHTML(c) + '</button>').join('') +
-        '</div>' +
+        '<div class="chips" id="catChips">' + cats.map((c) =>
+          '<button class="chip' + (c === state.filters.category ? ' active' : '') + '" data-cat="' + esc(c) + '" type="button">' + esc(c) + '</button>').join('') + '</div>' +
+        (state.meta.hotTags && state.meta.hotTags.length
+          ? '<div class="chips" id="tagChips">' +
+            (state.filters.tag ? '<button class="chip tagchip active" data-tag="' + esc(state.filters.tag) + '" type="button">#' + esc(state.filters.tag) + ' ✕</button>' : '') +
+            state.meta.hotTags.filter((t) => t !== state.filters.tag).map((t) =>
+              '<button class="chip tagchip" data-tag="' + esc(t) + '" type="button">#' + esc(t) + '</button>').join('') + '</div>'
+          : '') +
         '<div class="result-tip" id="resultTip">正在加载…</div>' +
       '</div>' +
       '<div id="gameResults"></div>';
 
-    const input = document.getElementById('searchInput');
-    const sortSel = document.getElementById('sortSelect');
-    sortSel.value = state.filters.sort;
-
+    $('sortSel').value = state.filters.sort;
+    $('sortSel').addEventListener('change', () => { state.filters.sort = $('sortSel').value; state.browsePage = 1; fetchGames(true); });
+    $('statusSel').addEventListener('change', () => { state.filters.status = $('statusSel').value; state.browsePage = 1; fetchGames(true); });
+    $('archivedChk').addEventListener('change', () => { state.filters.archived = $('archivedChk').checked; state.browsePage = 1; fetchGames(true); });
     let timer = null;
-    input.addEventListener('input', () => {
+    $('qInput').addEventListener('input', () => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        state.filters.q = input.value.trim();
-        fetchAll();
-      }, 260);
+      timer = setTimeout(() => { state.filters.q = $('qInput').value.trim(); state.browsePage = 1; fetchGames(true); }, 260);
     });
-    sortSel.addEventListener('change', () => {
-      state.filters.sort = sortSel.value;
-      fetchAll();
-    });
-    document.getElementById('catChips').addEventListener('click', (e) => {
+    $('catChips').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-cat]');
       if (!btn) return;
       state.filters.category = btn.dataset.cat;
       document.querySelectorAll('#catChips .chip').forEach((c) => c.classList.toggle('active', c === btn));
-      fetchAll();
+      state.browsePage = 1;
+      fetchGames(true);
     });
-    bindCardEvents();
+    const tagChips = $('tagChips');
+    if (tagChips) {
+      tagChips.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tag]');
+        if (!btn) return;
+        state.filters.tag = btn.dataset.tag === state.filters.tag ? '' : btn.dataset.tag;
+        renderBrowse();
+        fetchGames(true);
+      });
+    }
+    page.querySelectorAll('[data-goto-new]').forEach((b) => b.addEventListener('click', () => { location.hash = '#/new'; }));
+    fetchGames(true);
   }
 
-  async function fetchAll() {
-    const box = document.getElementById('gameResults');
-    const tip = document.getElementById('resultTip');
+  async function fetchGames(reset) {
+    const box = $('gameResults');
     if (!box) return;
-    box.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
+    if (reset) {
+      state.browsePage = 1;
+      box.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
+    }
     const params = new URLSearchParams({
       q: state.filters.q || '',
       category: state.filters.category || '全部',
-      sort: state.filters.sort || 'new'
+      tag: state.filters.tag || '',
+      status: state.filters.status || '',
+      sort: state.filters.sort || 'new',
+      page: String(state.browsePage),
+      pageSize: '24'
     });
+    if (state.filters.archived) params.set('archived', '1');
     try {
       const data = await api('/api/games?' + params.toString());
-      state.allGames = data.games;
+      state.browseTotal = data.total;
+      if (reset) state.browseGames = data.games;
+      else state.browseGames = state.browseGames.concat(data.games);
+
+      const tip = $('resultTip');
       if (tip) {
         const cond = [];
         if (state.filters.q) cond.push('关键词「' + state.filters.q + '」');
         if (state.filters.category && state.filters.category !== '全部') cond.push('分类「' + state.filters.category + '」');
-        tip.textContent = cond.length ? '匹配 ' + data.total + ' 个游戏（' + cond.join('、') + '）' : '共 ' + data.total + ' 个游戏';
+        if (state.filters.tag) cond.push('标签 #' + state.filters.tag);
+        if (state.filters.status) cond.push('状态「' + state.filters.status + '」');
+        tip.textContent = (cond.length ? cond.join(' · ') + ' · ' : '') + '共 ' + data.total + ' 个作品';
       }
-      if (data.games.length === 0) {
-        box.innerHTML = '<div class="empty"><div class="icon">🔍</div><h3>没有找到匹配的游戏</h3><p>试试换个关键词或选择「全部」分类。</p></div>';
-      } else {
-        box.innerHTML = '<div class="grid">' + data.games.map((g) => gameCard(g)).join('') + '</div>';
-        bindCardEvents();
+
+      if (!state.browseGames.length) {
+        box.innerHTML = '<div class="empty"><div class="icon">🔍</div><h3>没有找到匹配的作品</h3><p>换个关键词，或者点掉筛选条件试试。</p></div>';
+        return;
       }
+      box.innerHTML = gridHTML(state.browseGames) +
+        (data.hasMore ? '<div style="text-align:center;margin-top:22px"><button class="btn btn-ghost" id="moreBtn" type="button">加载更多</button></div>' : '') +
+        '<div class="result-tip" style="text-align:center;margin-top:14px">已显示 ' + state.browseGames.length + ' / ' + state.browseTotal + '</div>';
+      const more = $('moreBtn');
+      if (more) more.addEventListener('click', () => { state.browsePage++; fetchGames(false); });
     } catch (err) {
-      box.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + escapeHTML(err.message) + '</p></div>';
+      box.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
     }
   }
 
-  /* ---------- 卡片事件 ---------- */
-  function bindCardEvents() {
-    page.querySelectorAll('[data-goto]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.editingGame = null;
-        setActiveNav('publish');
-        renderPublish();
-      });
-    });
+  /* ---------- 我的 ---------- */
+  async function renderMe(tab) {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
+    try {
+      const me = await api('/api/me');
+      state.user = me.user;
+      renderTop();
+      const base =
+        '<div class="profile">' +
+          '<div class="big-avatar">' + esc(firstChar(me.user.username)) + '</div>' +
+          '<div class="name"><h3>' + esc(me.user.username) + (me.user.role === 'admin' ? ' <span style="font-size:11px;color:#ffcc66">管理员</span>' : '') + '</h3>' +
+            '<span>加入于 ' + fmtDate(me.user.createdAt) + '</span></div>' +
+          '<div class="stats">' +
+            '<div class="stat"><b>' + me.gameCount + '</b><span>我的作品</span></div>' +
+            '<div class="stat" id="statFav"><b>—</b><span>我的收藏</span></div>' +
+            '<div class="stat" id="statFan"><b>—</b><span>关注者</span></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="tabs-bar">' +
+          '<a href="#/me?tab=games" class="' + (tab === 'games' ? 'active' : '') + '">我的作品</a>' +
+          '<a href="#/me?tab=favs" class="' + (tab === 'favs' ? 'active' : '') + '">我的收藏</a>' +
+          '<a href="#/me?tab=stats" class="' + (tab === 'stats' ? 'active' : '') + '">数据看板</a>' +
+          '<a href="#/u/' + me.user.id + '" class="' + (tab === 'author' ? 'active' : '') + '">我的主页</a>' +
+        '</div>' +
+        '<div id="meBox"></div>';
+      page.innerHTML = base;
 
-    page.querySelectorAll('[data-action="edit"]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try {
-          const data = await api('/api/games/' + btn.dataset.id);
-          state.editingGame = data.game;
-          setActiveNav('publish');
-          renderPublish();
-        } catch (err) {
-          toast(err.message, 'err');
-        } finally {
-          btn.disabled = false;
-        }
-      });
-    });
-
-    page.querySelectorAll('[data-action="delete"]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = btn.dataset.id;
-        const game = (state.myGames || []).concat(state.allGames || []).find((g) => g.id === id);
-        if (!confirm('确定下架' + (game ? '《' + game.title + '》' : '该游戏') + '吗？此操作不可恢复。')) return;
-        btn.disabled = true;
-        try {
-          await api('/api/games/' + id, { method: 'DELETE' });
-          toast('已下架', 'ok');
-          if (state.view === 'all') await fetchAll();
-          else await loadCenter();
-        } catch (err) {
-          toast(err.message, 'err');
-          btn.disabled = false;
-        }
-      });
-    });
+      const box = $('meBox');
+      if (tab === 'favs') {
+        const data = await api('/api/games?favorites=1&pageSize=48');
+        box.innerHTML = data.games.length ? gridHTML(data.games) :
+          '<div class="empty"><div class="icon">★</div><h3>还没有收藏</h3><p>在作品卡片上点星标就能收藏，作者更新时会通知你。</p><a class="btn btn-primary" href="#/browse">去逛逛</a></div>';
+        const fan = document.querySelector('#statFav b');
+        if (fan) fan.textContent = data.total;
+      } else if (tab === 'stats') {
+        const s = await api('/api/me/stats');
+        const t = s.totals;
+        const rows = s.games.map((g) =>
+          '<tr><td><a href="/play.html?id=' + g.id + '">' + esc(g.title) + '</a>' +
+            (g.archived ? ' <span style="color:#8b98b7;font-size:11px">[归档]</span>' : '') +
+            (g.broken ? ' <span style="color:#ff8fa4;font-size:11px">[死链]</span>' : '') + '</td>' +
+            '<td class="num">' + g.views + '</td><td class="num">' + g.clicks + '</td><td class="num">' + g.ctr + '%</td>' +
+            '<td class="num">' + (g.rating.count ? g.rating.avg.toFixed(1) + '（' + g.rating.count + '）' : '—') + '</td>' +
+            '<td class="num">' + g.comments + '</td><td class="num">' + g.favorites + '</td>' +
+            '<td>' + ago(g.updatedAt) + '</td></tr>').join('');
+        box.innerHTML =
+          '<div class="stats" style="margin:0 0 16px">' +
+            '<div class="stat"><b>' + t.views + '</b><span>总浏览</span></div>' +
+            '<div class="stat"><b>' + t.clicks + '</b><span>总点击</span></div>' +
+            '<div class="stat"><b>' + t.ctr + '%</b><span>点击率</span></div>' +
+            '<div class="stat"><b>' + t.favorites + '</b><span>被收藏</span></div>' +
+            '<div class="stat"><b>' + t.followers + '</b><span>关注者</span></div>' +
+          '</div>' +
+          (s.games.length
+            ? '<div class="table-wrap"><table class="data"><thead><tr><th>作品</th><th>浏览</th><th>点击</th><th>CTR</th><th>评分</th><th>评论</th><th>收藏</th><th>更新</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : '<div class="empty"><div class="icon">📊</div><h3>还没有数据</h3><p>发布作品后，这里会显示每个作品的浏览与点击。</p></div>');
+      } else {
+        const data = await api('/api/games?mine=1&pageSize=48&archived=1&broken=1');
+        box.innerHTML = data.games.length ? gridHTML(data.games) :
+          '<div class="empty"><div class="icon">🚀</div><h3>还没有作品</h3><p>发布第一个游戏，让别人能搜到、评分和评论。</p><a class="btn btn-primary" href="#/new">发布游戏</a></div>';
+        const fan = document.querySelector('#statFav b');
+        if (fan) fan.textContent = (await api('/api/games?favorites=1&pageSize=6')).total;
+      }
+      const author = await api('/api/users/' + me.user.id);
+      const fanEl = document.querySelector('#statFan b');
+      if (fanEl) fanEl.textContent = author.user.followers;
+    } catch (err) {
+      if (err.status === 401) return backToLogin('请先登录');
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+    }
   }
 
-  /* ---------- 发布 / 编辑表单 ---------- */
-  function urlRowHTML(label, url, index) {
-    return '<div class="url-row" data-url-row>' +
-      '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="链接名称" value="' + escapeHTML(label || '') + '" />' +
-      '<input class="url-input" type="url" data-role="url" placeholder="https://example.com/your-game" value="' + escapeHTML(url || '') + '" />' +
-      '<button class="icon-btn" data-role="remove-url" type="button" title="删除该网址">✕</button>' +
-    '</div>';
+  /* ---------- 作者主页 ---------- */
+  async function renderAuthor(id) {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载作者…</p></div>';
+    try {
+      const data = await api('/api/users/' + id);
+      const u = data.user;
+      page.innerHTML =
+        '<div class="profile">' +
+          '<div class="big-avatar">' + esc(firstChar(u.username)) + '</div>' +
+          '<div class="name"><h3>' + esc(u.username) + '</h3><span>加入于 ' + fmtDate(u.createdAt) + ' · ' + u.gameCount + ' 个作品</span></div>' +
+          '<div class="stats">' +
+            '<div class="stat"><b>' + u.followers + '</b><span>关注者</span></div>' +
+            '<div class="stat"><b>' + u.following + '</b><span>关注中</span></div>' +
+          '</div>' +
+          (u.isMe
+            ? '<a class="btn btn-ghost" href="#/me">管理作品</a>'
+            : '<button class="btn ' + (u.followed ? 'btn-ghost' : 'btn-primary') + '" id="followBtn" type="button">' + (u.followed ? '已关注' : '关注作者') + '</button>') +
+        '</div>' +
+        (data.games.length ? gridHTML(data.games)
+          : '<div class="empty"><div class="icon">🗂️</div><h3>这个作者还没有公开作品</h3><p>可以先关注，等他发布时收到提醒。</p></div>');
+      const fb = $('followBtn');
+      if (fb) {
+        fb.addEventListener('click', async () => {
+          fb.disabled = true;
+          try {
+            const r = await api('/api/users/' + id + '/follow', { method: 'POST' });
+            fb.textContent = r.followed ? '已关注' : '关注作者';
+            fb.className = 'btn ' + (r.followed ? 'btn-ghost' : 'btn-primary');
+            toast(r.followed ? '已关注，新作会通知你' : '已取消关注', 'ok');
+          } catch (err) {
+            toast(err.message, 'err');
+          } finally {
+            fb.disabled = false;
+          }
+        });
+      }
+    } catch (err) {
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+    }
+  }
+
+  /* ---------- 通知 ---------- */
+  async function renderNotifications() {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载通知…</p></div>';
+    try {
+      const data = await api('/api/me/notifications');
+      state.unread = data.unread;
+      renderTop();
+      const list = data.items || [];
+      page.innerHTML =
+        '<div class="page-head"><div><h2>通知</h2><p>评论、回复、关注与新作提醒都在这里。</p></div>' +
+        (data.unread ? '<button class="btn btn-ghost" id="readAll" type="button">全部标记已读</button>' : '') + '</div>' +
+        (list.length
+          ? '<div class="notice-list">' + list.map((n) =>
+              '<div class="notice' + (n.read ? '' : ' unread') + '">' +
+                '<div class="txt">' + (n.link ? '<a href="' + esc(n.link) + '">' + esc(n.text) + '</a>' : esc(n.text)) + '</div>' +
+                '<time>' + ago(n.at) + '</time>' +
+              '</div>').join('') + '</div>'
+          : '<div class="empty"><div class="icon">🔔</div><h3>暂时没有通知</h3><p>关注作者或发布作品后，这里会热闹起来。</p></div>');
+      const ra = $('readAll');
+      if (ra) {
+        ra.addEventListener('click', async () => {
+          await api('/api/me/notifications/read', { method: 'POST' });
+          state.unread = 0;
+          renderTop();
+          renderNotifications();
+        });
+      }
+    } catch (err) {
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+    }
+  }
+
+  /* ---------- 发布 / 编辑 ---------- */
+  async function openEdit(id) {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在读取作品…</p></div>';
+    try {
+      const data = await api('/api/games/' + id + '?noview=1');
+      if (!data.game.canManage) {
+        page.innerHTML = '<div class="empty"><div class="icon">🚫</div><p>只能编辑自己的作品</p></div>';
+        return;
+      }
+      renderPublish(data.game);
+    } catch (err) {
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+    }
   }
 
   function compressImage(file) {
@@ -983,13 +905,11 @@
         const img = new Image();
         img.onerror = () => reject(new Error('图片解析失败'));
         img.onload = () => {
-          const maxW = 1280;
-          const scale = Math.min(1, maxW / img.width);
+          const scale = Math.min(1, 1280 / img.width);
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL('image/jpeg', 0.82));
         };
         img.src = reader.result;
@@ -998,235 +918,210 @@
     });
   }
 
-  function renderPublish() {
-    state.view = 'publish';
-    const editing = state.editingGame;
-    const draft = editing ? null : takeDraft();
-    const title = editing ? editing.title : (draft ? draft.title || '' : '');
-    const intro = editing ? editing.intro : (draft ? draft.intro || '' : '');
-    const urls = editing && (editing.urls || []).length
-      ? editing.urls
-      : (draft && draft.urls && draft.urls.length ? draft.urls : [{ label: '', url: '' }]);
-    const category = editing ? editing.category || '其他' : (draft && draft.category ? draft.category : '');
-    const videoUrl = editing ? editing.videoUrl || '' : (draft ? draft.videoUrl || '' : '');
-    const shots = editing
-      ? (editing.screenshots || []).slice()
-      : (draft && Array.isArray(draft.screenshots) ? draft.screenshots.slice() : []);
+  function renderPublish(editing) {
+    const g = editing || {};
+    const cats = state.meta.categories || ['其他'];
+    const sts = state.meta.statuses || ['正式版'];
+    const urls = (g.urls && g.urls.length ? g.urls : [{ label: '', url: '' }]).map((u) => ({ label: u.label || '', url: u.url || '' }));
+    const tags = (g.tags || []).join(' ');
 
-    const cats = state.categories || [];
-    const catOptions = '<option value="">请选择分类</option>' +
-      cats.map((c) => '<option value="' + escapeHTML(c) + '"' + (c === category ? ' selected' : '') + '>' + escapeHTML(c) + '</option>').join('');
-
-    page.innerHTML = '' +
-      '<div class="page-head">' +
-        '<div>' +
-          '<h2>' + (editing ? '编辑游戏' : '发布游戏') + '</h2>' +
-          '<p>' + (editing ? '修改后保存，游戏信息会立即更新。' : '填写游戏名、简介、分类和访问网址，还可以上传截图、添加演示视频。') + '</p>' +
-        '</div>' +
-      '</div>' +
+    page.innerHTML =
+      '<div class="page-head"><div><h2>' + (editing ? '编辑作品' : '发布作品') + '</h2>' +
+        '<p>' + (editing ? '保存后会记录一次更新，收藏了它的人会收到通知。' : '填写基本信息，几分钟就能上线。支持多个入口、分类、标签与状态。') + '</p></div></div>' +
       '<div class="form-card">' +
-        '<h3>' + (editing ? '编辑「' + escapeHTML(editing.title) + '」' : '游戏信息') + '</h3>' +
-        '<p class="sub">游戏名、简介、截图会展示在游戏卡片和详情页上；网址支持添加多个，可分别命名（如官网、试玩版、下载页）。</p>' +
         '<form id="gameForm" novalidate>' +
-          '<div class="f-row">' +
-            '<label for="gTitle"><span>游戏名<span class="req">*</span></span><span class="counter" id="titleCount">0/40</span></label>' +
-            '<input id="gTitle" type="text" maxlength="40" placeholder="例如：星际余烬" value="' + escapeHTML(title) + '" />' +
+          '<div class="f-row"><label for="gTitle"><span>游戏名<span class="req">*</span></span><span class="counter" id="titleCount">0/40</span></label>' +
+            '<input id="gTitle" type="text" maxlength="40" placeholder="例如：星际余烬" value="' + esc(g.title || '') + '" /></div>' +
+          '<div class="f-row"><label for="gIntro"><span>简介<span class="req">*</span></span><span class="counter" id="introCount">0/500</span></label>' +
+            '<textarea id="gIntro" maxlength="500" placeholder="用一两句话介绍玩法、题材和亮点…">' + esc(g.intro || '') + '</textarea></div>' +
+          '<div class="two-col">' +
+            '<div class="f-row"><label for="gCat"><span>分类<span class="req">*</span></span></label><select id="gCat">' +
+              cats.map((c) => '<option value="' + esc(c) + '"' + (c === (g.category || '') ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
+            '<div class="f-row"><label for="gStatus"><span>作品状态</span></label><select id="gStatus">' +
+              sts.map((s) => '<option value="' + esc(s) + '"' + (s === (g.status || '正式版') ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
           '</div>' +
-          '<div class="f-row">' +
-            '<label for="gIntro"><span>简介<span class="req">*</span></span><span class="counter" id="introCount">0/500</span></label>' +
-            '<textarea id="gIntro" maxlength="500" placeholder="用一两句话介绍玩法、题材和亮点…">' + escapeHTML(intro) + '</textarea>' +
-          '</div>' +
-          '<div class="f-row">' +
-            '<label for="gCategory"><span>分类<span class="req">*</span></span><span class="counter">选一个最贴近的</span></label>' +
-            '<select id="gCategory" class="f-select">' + catOptions + '</select>' +
-          '</div>' +
-          '<div class="f-row">' +
-            '<label><span>游戏截图</span><span class="counter">最多 6 张，自动压缩</span></label>' +
+          '<div class="f-row"><label><span>标签</span><span class="counter">空格分隔，最多 6 个，用于聚合同类作品</span></label>' +
+            '<input id="gTags" type="text" placeholder="像素 肉鸽 单机" value="' + esc(tags) + '" /></div>' +
+          '<div class="f-row"><label><span>游戏截图</span><span class="counter">最多 6 张，第一张作为封面</span></label>' +
             '<div class="shots" id="shotList"></div>' +
-            '<label class="upload-box" for="shotInput">' +
-              '<b>＋ 上传截图</b><span>支持 JPG / PNG / WEBP，单张不超过 1.8MB</span>' +
-            '</label>' +
-            '<input id="shotInput" type="file" accept="image/*" multiple hidden />' +
-          '</div>' +
-          '<div class="f-row">' +
-            '<label for="gVideo"><span>游戏视频链接</span><span class="counter">选填</span></label>' +
-            '<input id="gVideo" type="url" placeholder="https://www.bilibili.com/video/… 或 YouTube 链接" value="' + escapeHTML(videoUrl) + '" />' +
-          '</div>' +
-          '<div class="f-row">' +
-            '<label><span>游戏网址<span class="req">*</span></span><span class="counter">最多 8 个</span></label>' +
-            '<div id="urlRows">' + urls.map((u) => urlRowHTML(u.label, u.url)).join('') + '</div>' +
-            '<button class="add-url" id="addUrl" type="button">＋ 添加网址</button>' +
-          '</div>' +
+            '<label class="upload-box" for="shotInput"><b>＋ 上传截图</b><span>JPG / PNG / WEBP，单张不超过 1.8MB</span></label>' +
+            '<input id="shotInput" type="file" accept="image/*" multiple hidden /></div>' +
+          '<div class="f-row"><label for="gVideo"><span>视频链接</span><span class="counter">选填</span></label>' +
+            '<input id="gVideo" type="url" placeholder="https://… 演示或宣传视频" value="' + esc(g.videoUrl || '') + '" /></div>' +
+          '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">最多 8 个，可分别命名</span></label>' +
+            '<div id="urlRows">' + urls.map((u) =>
+              '<div class="url-row" data-url-row>' +
+                '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="入口名称" value="' + esc(u.label) + '" />' +
+                '<input class="url-input" type="url" data-role="url" placeholder="https://example.com/game" value="' + esc(u.url) + '" />' +
+                '<button class="icon-btn" data-remove type="button" title="删除">✕</button>' +
+              '</div>').join('') + '</div>' +
+            '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button></div>' +
           '<div class="form-actions">' +
             '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
-            '<button class="btn btn-solid" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
+            '<button class="btn btn-primary" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
           '</div>' +
         '</form>' +
       '</div>';
 
-    const titleInput = $('gTitle');
-    const introInput = $('gIntro');
-    const categorySelect = $('gCategory');
-    const videoInput = $('gVideo');
-    const shotList = $('shotList');
-    const shotInput = $('shotInput');
-
-    let shotState = shots.slice();
+    const titleEl = $('gTitle');
+    const introEl = $('gIntro');
+    let shots = (g.screenshots || []).slice();
     let uploading = 0;
 
+    const counts = () => {
+      $('titleCount').textContent = titleEl.value.length + '/40';
+      $('introCount').textContent = introEl.value.length + '/500';
+    };
+    titleEl.addEventListener('input', counts);
+    introEl.addEventListener('input', counts);
+    counts();
+
+    const shotList = $('shotList');
     function renderShots() {
-      shotList.innerHTML = shotState.map((src, i) =>
-        '<div class="shot"><img src="' + escapeHTML(src) + '" alt="截图' + (i + 1) + '" />' +
-        '<button class="rm" type="button" data-rm="' + i + '" title="删除截图">✕</button></div>'
-      ).join('');
-      shotList.querySelectorAll('[data-rm]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          shotState.splice(Number(btn.dataset.rm), 1);
-          renderShots();
-        });
+      shotList.innerHTML = shots.map((s, i) =>
+        '<div class="shot"><img src="' + esc(s) + '" alt="截图' + (i + 1) + '" />' +
+        '<button class="rm" type="button" data-rm="' + i + '">✕</button></div>').join('');
+      shotList.querySelectorAll('[data-rm]').forEach((b) => {
+        b.addEventListener('click', () => { shots.splice(Number(b.dataset.rm), 1); renderShots(); });
       });
     }
     renderShots();
 
-    shotInput.addEventListener('change', async () => {
-      const files = Array.from(shotInput.files || []);
-      if (!files.length) return;
+    $('shotInput').addEventListener('change', async () => {
+      const files = Array.from($('shotInput').files || []);
       for (const file of files) {
-        if (shotState.length >= 6) { toast('最多上传 6 张截图', 'err'); break; }
-        if (!/^image\//.test(file.type)) { toast('请选择图片文件', 'err'); continue; }
+        if (shots.length >= 6) { toast('最多 6 张截图', 'err'); break; }
+        if (!/^image\//.test(file.type)) continue;
         if (file.size > 8 * 1024 * 1024) { toast('图片过大（需小于 8MB）', 'err'); continue; }
         uploading++;
-        const saveBtn = $('saveBtn');
-        if (saveBtn) saveBtn.disabled = true;
         try {
           const dataUrl = await compressImage(file);
           const res = await api('/api/upload', { method: 'POST', body: { data: dataUrl } });
-          shotState.push(res.url);
+          shots.push(res.url);
           renderShots();
         } catch (err) {
-          toast(err.message || '截图上传失败', 'err');
+          toast(err.message || '上传失败', 'err');
         } finally {
           uploading--;
-          const btn = $('saveBtn');
-          if (btn && uploading === 0) btn.disabled = false;
         }
       }
-      shotInput.value = '';
+      $('shotInput').value = '';
     });
-
-    const updateCounts = () => {
-      $('titleCount').textContent = titleInput.value.length + '/40';
-      $('introCount').textContent = introInput.value.length + '/500';
-    };
-    titleInput.addEventListener('input', updateCounts);
-    introInput.addEventListener('input', updateCounts);
-    updateCounts();
 
     $('addUrl').addEventListener('click', () => {
-      const rows = $('urlRows');
-      if (rows.children.length >= 8) { toast('最多添加 8 个网址', 'err'); return; }
-      rows.insertAdjacentHTML('beforeend', urlRowHTML('', ''));
-      bindUrlRowEvents();
+      if ($('urlRows').children.length >= 8) return toast('最多 8 个入口', 'err');
+      const row = document.createElement('div');
+      row.className = 'url-row';
+      row.setAttribute('data-url-row', '');
+      row.innerHTML = '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="入口名称" />' +
+        '<input class="url-input" type="url" data-role="url" placeholder="https://example.com/game" />' +
+        '<button class="icon-btn" data-remove type="button" title="删除">✕</button>';
+      $('urlRows').appendChild(row);
+      bindRemove();
     });
-
-    bindUrlRowEvents();
-
-    function bindUrlRowEvents() {
-      page.querySelectorAll('[data-role="remove-url"]').forEach((btn) => {
+    function bindRemove() {
+      page.querySelectorAll('[data-remove]').forEach((btn) => {
         btn.onclick = () => {
           const rows = $('urlRows');
-          if (rows.children.length <= 1) {
-            const row = btn.closest('[data-url-row]');
-            row.querySelector('[data-role="label"]').value = '';
-            row.querySelector('[data-role="url"]').value = '';
-            return;
-          }
+          if (rows.children.length <= 1) return;
           btn.closest('[data-url-row]').remove();
         };
       });
     }
+    bindRemove();
 
-    $('cancelBtn').addEventListener('click', () => {
-      state.editingGame = null;
-      setActiveNav('center');
-      loadCenter();
-    });
+    $('cancelBtn').addEventListener('click', () => { location.hash = editing ? '#/me' : '#/home'; });
 
     $('gameForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const titleValue = titleInput.value.trim();
-      const introValue = introInput.value.trim();
-      const categoryValue = categorySelect.value;
-      const videoValue = videoInput.value.trim();
-      const urlsValue = Array.from(page.querySelectorAll('[data-url-row]')).map((row) => ({
+      const title = titleEl.value.trim();
+      const intro = introEl.value.trim();
+      const category = $('gCat').value;
+      const status = $('gStatus').value;
+      const tagList = $('gTags').value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean).slice(0, 6);
+      const videoUrl = $('gVideo').value.trim();
+      const urlList = Array.from(page.querySelectorAll('[data-url-row]')).map((row) => ({
         label: row.querySelector('[data-role="label"]').value.trim(),
         url: row.querySelector('[data-role="url"]').value.trim()
       })).filter((u) => u.url);
 
-      if (!titleValue) return toast('请填写游戏名', 'err');
-      if (!introValue) return toast('请填写游戏简介', 'err');
-      if (!categoryValue) return toast('请选择游戏分类', 'err');
-      if (urlsValue.length === 0) return toast('至少填写一个游戏网址', 'err');
-      for (const u of urlsValue) {
-        if (!/^https?:\/\/\S+$/i.test(u.url)) return toast('网址需以 http:// 或 https:// 开头：' + u.url, 'err');
-      }
-      if (videoValue && !/^https?:\/\/\S+$/i.test(videoValue)) return toast('视频链接需以 http:// 或 https:// 开头', 'err');
+      if (!title) return toast('请填写游戏名', 'err');
+      if (!intro) return toast('请填写简介', 'err');
+      if (!urlList.length) return toast('至少填写一个游戏入口', 'err');
+      for (const u of urlList) if (!/^https?:\/\/\S+$/i.test(u.url)) return toast('网址需以 http:// 或 https:// 开头', 'err');
       if (uploading > 0) return toast('截图还在上传，请稍候', 'err');
 
-      const saveBtn = $('saveBtn');
-      saveBtn.disabled = true;
-      saveBtn.textContent = editing ? '保存中…' : '发布中…';
+      const btn = $('saveBtn');
+      btn.disabled = true;
+      btn.textContent = editing ? '保存中…' : '发布中…';
       try {
-        const body = {
-          title: titleValue,
-          intro: introValue,
-          category: categoryValue,
-          videoUrl: videoValue,
-          urls: urlsValue,
-          screenshots: shotState.slice()
-        };
-        if (editing) {
-          await api('/api/games/' + editing.id, { method: 'PUT', body });
-          toast('修改已保存', 'ok');
-        } else {
-          await api('/api/games', { method: 'POST', body });
-          toast('《' + titleValue + '》发布成功', 'ok');
-        }
-        state.editingGame = null;
-        setActiveNav('center');
-        await loadCenter();
+        const body = { title, intro, category, status, tags: tagList, videoUrl, urls: urlList, screenshots: shots };
+        const res = editing
+          ? await api('/api/games/' + editing.id, { method: 'PUT', body })
+          : await api('/api/games', { method: 'POST', body });
+        toast(editing ? '已保存' : '《' + title + '》发布成功', 'ok');
+        window.location.href = '/play.html?id=' + res.game.id;
       } catch (err) {
-        if (err.status === 401) {
-          saveDraft({ title: titleValue, intro: introValue, category: categoryValue, videoUrl: videoValue, urls: urlsValue, screenshots: shotState });
-          toast('登录已失效，已保存草稿，请重新登录', 'err');
-          return;
-        }
         toast(err.message, 'err');
-        saveBtn.disabled = false;
-        saveBtn.textContent = editing ? '保存修改' : '确认发布';
+        btn.disabled = false;
+        btn.textContent = editing ? '保存修改' : '确认发布';
       }
     });
   }
 
-  function backToLogin(message) {
-    state.user = null;
-    appView.classList.add('hidden');
-    authView.classList.remove('hidden');
-    setAuthMode('login');
-    if (message) showAuthError(message);
+  /* ---------- 全局事件委托 ---------- */
+  page.addEventListener('click', async (e) => {
+    const fav = e.target.closest('[data-fav]');
+    if (fav) {
+      try {
+        const r = await api('/api/games/' + fav.dataset.fav + '/favorite', { method: 'POST' });
+        fav.classList.toggle('on', r.active);
+        fav.textContent = r.active ? '★' : '☆';
+        toast(r.active ? '已收藏' : '已取消收藏', 'ok');
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+      return;
+    }
+    const edit = e.target.closest('[data-edit]');
+    if (edit) { location.hash = '#/edit/' + edit.dataset.edit; return; }
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      if (!confirm('确定下架这个作品吗？此操作不可恢复。')) return;
+      try {
+        await api('/api/games/' + del.dataset.del, { method: 'DELETE' });
+        toast('已下架', 'ok');
+        route();
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    }
+  });
+
+  /* ---------- 启动 ---------- */
+  async function enterApp() {
+    authView.classList.add('hidden');
+    appView.classList.remove('hidden');
+    try {
+      const meta = await api('/api/meta');
+      state.meta = meta;
+    } catch (e) {}
+    const me = await api('/api/me');
+    state.user = me.user;
+    state.unread = me.unread || 0;
+    renderTop();
+    if (!location.hash || location.hash === '#' || location.hash === '#/') location.hash = '#/home';
+    else route();
   }
 
-  /* ---------- 启动：检查登录态 ---------- */
   (async function boot() {
     try {
-      const data = await api('/api/me');
-      state.user = data.user;
-      state.gameCount = data.gameCount;
+      const me = await api('/api/me');
+      state.user = me.user;
+      state.unread = me.unread || 0;
       await enterApp();
     } catch (err) {
-      authView.classList.remove('hidden');
-      appView.classList.add('hidden');
-      setAuthMode('login');
+      backToLogin('');
     }
   })();
 })();

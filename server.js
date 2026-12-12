@@ -1,7 +1,9 @@
+'use strict';
 /**
- * GameHub —— 游戏发布平台（零依赖）
- * 启动：node server.js   默认端口 3000（可用 PORT 环境变量覆盖）
- * 数据：data/db.json；上传截图：data/uploads/
+ * GameHub v2 —— 游戏发布平台（零第三方依赖）
+ * 新增：多维度排序/搜索/标签/状态、收藏/点赞/关注/通知、作者主页、
+ *      曝光与点击统计、外链健康检查与死链降权、作品归档、数据备份、限流与举报。
+ * 启动：node server.js   端口 3000（PORT 覆盖）
  */
 const http = require('http');
 const fs = require('fs');
@@ -13,58 +15,145 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
 const CATEGORIES = ['动作', '射击', '角色扮演', '策略', '休闲', '冒险', '模拟', '竞速', '解谜', '体育', '其他'];
+const STATUSES = ['正式版', '试玩版', '开发中', '已停更'];
 const MAX_SCREENSHOTS = 6;
+const MAX_TAGS = 6;
+const MAX_URLS = 8;
+const ARCHIVE_DAYS = 120;          // 超过该天数无更新、无新评分、无新评论 → 归档
+const LINK_RECHECK_MS = 12 * 3600e3; // 单个入口链接的复检间隔
+const PRIOR_SCORE = 4.0;           // 贝叶斯先验分
+const PRIOR_WEIGHT = 5;            // 先验票数
+const BAD_WORDS = ['赌博', '博彩', '色情', '代充', '洗钱', '毒品', '私彩'];
 
-/* ---------------- 数据层 ---------------- */
+/* ==================== 数据层 ==================== */
+let db = { users: [], games: [], reports: [] };
 
-let db = { users: [], games: [] };
+function normalizeUser(u) {
+  return Object.assign(
+    { role: 'user', followers: [], following: [], notifications: [], createdAt: new Date().toISOString() },
+    u
+  );
+}
 
 function normalizeGame(g) {
-  return Object.assign(
+  const merged = Object.assign(
     {
       category: '其他',
+      tags: [],
+      status: '正式版',
       urls: [],
       screenshots: [],
       videoUrl: '',
       ratings: [],
-      comments: []
+      comments: [],
+      likes: [],
+      favorites: [],
+      views: 0,
+      clicks: 0,
+      revisions: [],
+      hidden: false,
+      archived: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     },
     g
   );
+  merged.urls = (merged.urls || []).filter((u) => u && u.url).map((u) => ({
+    label: u.label || '链接',
+    url: u.url,
+    title: u.title || '',
+    titleAt: u.titleAt || 0,
+    ok: u.ok !== false,
+    failCount: u.failCount || 0,
+    lastCheck: u.lastCheck || 0,
+    clicks: u.clicks || 0
+  }));
+  merged.tags = (merged.tags || []).slice(0, MAX_TAGS);
+  merged.status = STATUSES.includes(merged.status) ? merged.status : '正式版';
+  merged.likes = merged.likes || [];
+  merged.favorites = merged.favorites || [];
+  merged.ratings = (merged.ratings || []).filter((r) => r && typeof r.score === 'number');
+  merged.comments = (merged.comments || []).filter((c) => c && c.id);
+  merged.revisions = merged.revisions || [];
+  return merged;
+}
+
+function readDBFile(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return {
+    users: (parsed.users || []).map(normalizeUser),
+    games: (parsed.games || []).map(normalizeGame),
+    reports: parsed.reports || []
+  };
+}
+
+function newestBackup() {
+  try {
+    const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    return files.length ? path.join(BACKUP_DIR, files[files.length - 1]) : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function loadDB() {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
     if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      db = { users: parsed.users || [], games: (parsed.games || []).map(normalizeGame) };
+      db = readDBFile(DB_FILE);
+      return;
     }
   } catch (err) {
-    console.error('[db] 读取失败，使用空数据库：', err.message);
+    console.error('[db] 主库读取失败：', err.message);
+  }
+  const bak = newestBackup();
+  if (bak) {
+    try {
+      db = readDBFile(bak);
+      console.log('[db] 已从备份恢复：', path.basename(bak));
+      return;
+    } catch (err) {
+      console.error('[db] 备份同样无法读取：', err.message);
+    }
   }
 }
 
 let saveTimer = null;
 let dbMtime = 0;
+let backupDay = '';
 
-// 多实例滚动更新时，另一台容器写入的数据要及时可见：按文件 mtime 重载
 function refreshDB() {
   try {
     const st = fs.statSync(DB_FILE);
     if (st.mtimeMs !== dbMtime) {
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      db = { users: parsed.users || [], games: (parsed.games || []).map(normalizeGame) };
+      const next = readDBFile(DB_FILE);
+      db = next;
       dbMtime = st.mtimeMs;
     }
+  } catch (e) {
+    /* 文件尚未创建时保持内存数据 */
+  }
+}
+
+function snapshotIfNeeded() {
+  const day = new Date().toISOString().slice(0, 10);
+  if (backupDay === day) return;
+  backupDay = day;
+  const target = path.join(BACKUP_DIR, 'db-' + day + '.json');
+  try {
+    if (fs.existsSync(DB_FILE) && !fs.existsSync(target)) fs.copyFileSync(DB_FILE, target);
+    const files = fs.readdirSync(BACKUP_DIR).filter((f) => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    while (files.length > 14) {
+      const old = files.shift();
+      try { fs.unlinkSync(path.join(BACKUP_DIR, old)); } catch (e) {}
+    }
   } catch (err) {
-    /* 文件尚未创建或瞬时读取失败时，保持内存中的数据 */
+    console.error('[backup]', err.message);
   }
 }
 
@@ -74,21 +163,23 @@ function saveDB() {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       const tmp = DB_FILE + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+      fs.writeFileSync(tmp, JSON.stringify(db));
       fs.renameSync(tmp, DB_FILE);
       dbMtime = fs.statSync(DB_FILE).mtimeMs;
+      snapshotIfNeeded();
     } catch (err) {
       console.error('[db] 写入失败：', err.message);
     }
-  }, 50);
+  }, 60);
 }
 
 function uid() {
   return crypto.randomBytes(9).toString('hex');
 }
+const nowISO = () => new Date().toISOString();
+const now = () => Date.now();
 
-/* ---------------- 会话：无状态签名 Cookie ---------------- */
-
+/* ==================== 会话 ==================== */
 const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
 function loadSecret() {
@@ -104,28 +195,19 @@ function loadSecret() {
     fs.writeFileSync(file, s, { mode: 0o600 });
     return s;
   } catch (err) {
-    console.error('[session] 密钥读写失败，使用临时密钥：', err.message);
+    console.error('[session] 密钥读写失败：', err.message);
     return crypto.randomBytes(32).toString('hex');
   }
 }
 
 const SESSION_SECRET = loadSecret();
 
-function b64url(input) {
-  return Buffer.from(input).toString('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function b64urlDecode(str) {
-  return Buffer.from(String(str).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-}
-
-function sign(value) {
-  return b64url(crypto.createHmac('sha256', SESSION_SECRET).update(value).digest());
-}
+const b64url = (input) => Buffer.from(input).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64urlDecode = (str) => Buffer.from(String(str).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+const sign = (v) => b64url(crypto.createHmac('sha256', SESSION_SECRET).update(v).digest());
 
 function createSessionToken(userId) {
-  const payload = b64url(JSON.stringify({ u: userId, e: Date.now() + SESSION_TTL }));
+  const payload = b64url(JSON.stringify({ u: userId, e: now() + SESSION_TTL }));
   return payload + '.' + sign(payload);
 }
 
@@ -136,31 +218,32 @@ function verifySessionToken(token) {
   const [payload, sig] = parts;
   const expect = sign(payload);
   if (sig.length !== expect.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
   try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return null;
     const data = JSON.parse(b64urlDecode(payload));
-    if (!data || !data.u || !data.e || data.e < Date.now()) return null;
+    if (!data || !data.u || !data.e || data.e < now()) return null;
     return data.u;
-  } catch (err) {
+  } catch (e) {
     return null;
   }
+}
+
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach((pair) => {
+    const i = pair.indexOf('=');
+    if (i < 0) return;
+    try {
+      out[pair.slice(0, i).trim()] = decodeURIComponent(pair.slice(i + 1).trim());
+    } catch (e) {}
+  });
+  return out;
 }
 
 function sessionCookie(req, token, maxAgeSeconds) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
   const secure = proto === 'https' ? '; Secure' : '';
   return `sid=${token}; HttpOnly; Path=/; SameSite=Lax${secure}; Max-Age=${maxAgeSeconds}`;
-}
-
-function parseCookies(req) {
-  const out = {};
-  const raw = req.headers.cookie || '';
-  raw.split(';').forEach((pair) => {
-    const i = pair.indexOf('=');
-    if (i < 0) return;
-    out[pair.slice(0, i).trim()] = decodeURIComponent(pair.slice(i + 1).trim());
-  });
-  return out;
 }
 
 function getSessionUser(req) {
@@ -171,8 +254,7 @@ function getSessionUser(req) {
 
 function hashPassword(password, salt) {
   const s = salt || crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, s, 64).toString('hex');
-  return { salt: s, hash };
+  return { salt: s, hash: crypto.scryptSync(password, s, 64).toString('hex') };
 }
 
 function verifyPassword(password, user) {
@@ -182,19 +264,40 @@ function verifyPassword(password, user) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-/* ---------------- 网址标题抓取 ---------------- */
+/* ==================== 限流 ==================== */
+const buckets = new Map();
+function hit(key, limit, windowMs) {
+  const t = now();
+  let b = buckets.get(key);
+  if (!b || b.reset < t) {
+    b = { n: 0, reset: t + windowMs };
+    buckets.set(key, b);
+  }
+  b.n++;
+  if (buckets.size > 5000) {
+    for (const [k, v] of buckets) if (v.reset < t) buckets.delete(k);
+  }
+  return b.n <= limit;
+}
+const clientIP = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
-const TITLE_TTL = 24 * 60 * 60 * 1000;
+/* ==================== 站内通知 ==================== */
+function notify(userId, text, link) {
+  const user = db.users.find((u) => u.id === userId);
+  if (!user) return;
+  user.notifications = user.notifications || [];
+  user.notifications.unshift({ id: uid(), text, link: link || '', at: nowISO(), read: false });
+  if (user.notifications.length > 120) user.notifications.length = 120;
+}
+
+/* ==================== 网址标题 / 健康检查 ==================== */
+const TITLE_TTL = 24 * 3600e3;
 const BLOCKED_HOST = /^(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?$)/i;
 
 function decodeEntities(str) {
   return String(str)
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 }
 
@@ -206,15 +309,12 @@ async function fetchSiteTitle(url) {
   try {
     const u = new URL(url);
     if (BLOCKED_HOST.test(u.hostname)) return null;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
     const res = await fetch(u.toString(), {
       redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; GameHubBot/1.0)',
-        Accept: 'text/html,application/xhtml+xml'
-      }
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GameHubBot/2.0)', Accept: 'text/html,application/xhtml+xml' }
     });
     clearTimeout(timer);
     if (!res.ok) return null;
@@ -225,35 +325,82 @@ async function fetchSiteTitle(url) {
     if (!m) return null;
     const title = decodeEntities(m[1]).replace(/\s+/g, ' ').trim();
     return title ? title.slice(0, 80) : null;
-  } catch (err) {
+  } catch (e) {
     return null;
   }
 }
 
 async function ensureTitles(game) {
-  let changed = false;
-  await Promise.all(game.urls.map(async (item) => {
-    const fresh = item.titleAt && Date.now() - item.titleAt < TITLE_TTL;
-    if (fresh) return;
+  await Promise.all((game.urls || []).map(async (item) => {
+    if (item.titleAt && now() - item.titleAt < TITLE_TTL) return;
     const title = await fetchSiteTitle(item.url);
     item.title = title || item.title || '';
-    item.titleAt = Date.now();
-    changed = true;
+    item.titleAt = now();
   }));
-  if (changed) saveDB();
 }
 
-function urlView(item) {
-  return {
-    label: item.label || '链接',
-    url: item.url,
-    title: item.title || item.label || hostOf(item.url) || '游戏入口',
-    hasTitle: !!item.title
+async function probeUrl(item) {
+  const wasOk = item.ok !== false;
+  const fail = () => {
+    item.failCount = (item.failCount || 0) + 1;
+    item.lastCheck = now();
+    if (item.failCount >= 2) item.ok = false;
+    return wasOk && item.ok === false;
   };
+  try {
+    const u = new URL(item.url);
+    if (BLOCKED_HOST.test(u.hostname)) return fail();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const res = await fetch(u.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GameHubBot/2.0)', Range: 'bytes=0-2048' }
+    });
+    clearTimeout(timer);
+    if (res.status >= 400) return fail();
+    item.ok = true;
+    item.failCount = 0;
+    item.lastCheck = now();
+    return false;
+  } catch (e) {
+    return fail();
+  }
 }
 
-/* ---------------- 上传截图 ---------------- */
+let checking = false;
+async function runLinkCheck(filterGame) {
+  if (checking) return;
+  checking = true;
+  try {
+    const targets = [];
+    for (const g of db.games) {
+      if (filterGame && g.id !== filterGame) continue;
+      if (g.hidden) continue;
+      for (const u of g.urls) {
+        if (filterGame || now() - (u.lastCheck || 0) > LINK_RECHECK_MS) targets.push({ g, u });
+      }
+    }
+    const queue = targets.slice(0, 200);
+    let i = 0;
+    const worker = async () => {
+      while (i < queue.length) {
+        const t = queue[i++];
+        const becameDead = await probeUrl(t.u);
+        if (becameDead && t.g.urls.every((x) => !x.ok)) {
+          notify(t.g.ownerId, `《${t.g.title}》的所有入口暂时无法访问，已自动降权`, '#/me');
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (queue.length) saveDB();
+  } finally {
+    checking = false;
+  }
+}
 
+/* ==================== 上传 ==================== */
 function saveScreenshot(dataUrl) {
   const m = /^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(dataUrl || ''));
   if (!m) return { error: '仅支持 PNG / JPG / WEBP 图片' };
@@ -272,18 +419,15 @@ function removeScreenshot(url) {
   try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(url))); } catch (e) {}
 }
 
-/* ---------------- 工具 ---------------- */
-
+/* ==================== 工具 ==================== */
 function sendJSON(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload);
-  res.writeHead(status, Object.assign(
-    {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Length': Buffer.byteLength(body),
-      'Cache-Control': 'no-store'
-    },
-    headers
-  ));
+  res.writeHead(status, Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  }, headers));
   res.end(body);
 }
 
@@ -303,129 +447,186 @@ function readBody(req, limit = 1024 * 512) {
     req.on('end', () => {
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch (err) {
-        reject(new Error('请求格式错误'));
-      }
+      try { resolve(JSON.parse(raw)); } catch (e) { reject(new Error('请求格式错误')); }
     });
     req.on('error', reject);
   });
 }
 
-function publicUser(user) {
-  return { id: user.id, username: user.username, createdAt: user.createdAt };
-}
+const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt });
 
 function isValidUrl(value) {
   try {
     const u = new URL(value);
     return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch (err) {
+  } catch (e) {
     return false;
   }
 }
 
-function ratingOf(game) {
+function ratingStats(game) {
   const list = game.ratings || [];
-  if (!list.length) return { avg: 0, count: 0 };
-  const avg = list.reduce((sum, r) => sum + r.score, 0) / list.length;
-  return { avg: Math.round(avg * 10) / 10, count: list.length };
+  const count = list.length;
+  const sum = list.reduce((s, r) => s + r.score, 0);
+  const avg = count ? sum / count : 0;
+  const bayes = (sum + PRIOR_SCORE * PRIOR_WEIGHT) / (count + PRIOR_WEIGHT);
+  return { avg: Math.round(avg * 10) / 10, count, bayes: Math.round(bayes * 100) / 100 };
 }
 
-function decorateGame(game, viewer, opts) {
-  const options = opts || {};
-  const rating = ratingOf(game);
-  const mine = viewer ? (game.ratings || []).find((r) => r.userId === viewer.id) : null;
+const isBroken = (game) => game.urls.length > 0 && game.urls.every((u) => !u.ok);
+
+function hotScore(game) {
+  const age = Math.max(1, (now() - new Date(game.createdAt).getTime()) / 864e5);
+  const raw = game.views + game.clicks * 3 + (game.comments || []).length * 5 + (game.favorites || []).length * 8;
+  return raw / Math.pow(age, 0.55);
+}
+
+function cardGame(game, viewer) {
+  const r = ratingStats(game);
+  const mine = viewer ? (game.ratings || []).find((x) => x.userId === viewer.id) : null;
   return {
     id: game.id,
     title: game.title,
     intro: game.intro,
-    category: game.category || '其他',
-    urls: options.withUrls === false ? undefined : (game.urls || []).map(urlView),
-    entryCount: (game.urls || []).length,
-    screenshots: game.screenshots || [],
+    category: game.category,
+    tags: game.tags || [],
+    status: game.status,
     cover: (game.screenshots || [])[0] || '',
-    videoUrl: game.videoUrl || '',
-    rating: { avg: rating.avg, count: rating.count, mine: mine ? mine.score : 0 },
+    screenshots: (game.screenshots || []).slice(0, 3),
+    rating: { avg: r.avg, count: r.count, mine: mine ? mine.score : 0, low: r.count < 3 },
     commentCount: (game.comments || []).length,
-    comments: options.withComments ? (game.comments || []).slice(-60).reverse().map((c) => ({
-      id: c.id,
-      username: c.username,
-      content: c.content,
-      createdAt: c.createdAt,
-      canDelete: !!(viewer && (viewer.id === c.userId || viewer.id === game.ownerId))
-    })) : undefined,
-    ownerName: game.ownerName,
+    views: game.views || 0,
+    clicks: game.clicks || 0,
+    favoriteCount: (game.favorites || []).length,
+    favorited: !!(viewer && (game.favorites || []).includes(viewer.id)),
+    likeCount: (game.likes || []).length,
+    liked: !!(viewer && (game.likes || []).includes(viewer.id)),
+    owner: { id: game.ownerId, name: game.ownerName },
     createdAt: game.createdAt,
     updatedAt: game.updatedAt,
+    revisionCount: (game.revisions || []).length,
+    archived: !!game.archived,
+    broken: isBroken(game),
     canManage: !!(viewer && viewer.id === game.ownerId)
   };
+}
+
+function sortGames(list, sort, viewer) {
+  const arr = list.slice();
+  if (sort === 'rating') {
+    arr.sort((a, b) => ratingStats(b).bayes - ratingStats(a).bayes || (b.ratings || []).length - (a.ratings || []).length);
+  } else if (sort === 'hot') {
+    arr.sort((a, b) => hotScore(b) - hotScore(a));
+  } else if (sort === 'updated') {
+    arr.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  } else if (sort === 'favorite') {
+    arr.sort((a, b) => (b.favorites || []).length - (a.favorites || []).length);
+  } else if (sort === 'random') {
+    const seed = Math.floor(now() / 36e5);
+    arr.sort((a, b) => {
+      const ha = crypto.createHash('md5').update(a.id + seed).digest('hex');
+      const hb = crypto.createHash('md5').update(b.id + seed).digest('hex');
+      return ha < hb ? -1 : 1;
+    });
+  } else {
+    arr.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  }
+  return arr;
+}
+
+/* 可见性：默认排除隐藏、归档与全死链作品 */
+function visibleGames(opts) {
+  const o = opts || {};
+  return db.games.filter((g) => {
+    if (g.hidden) return false;
+    if (g.archived && !o.includeArchived) return false;
+    if (isBroken(g) && !o.includeBroken) return false;
+    return true;
+  });
+}
+
+function matchesQuery(g, q) {
+  if (!q) return true;
+  const hay = [g.title, g.intro, g.ownerName, g.category, g.status, (g.tags || []).join(' '), (g.urls || []).map((u) => u.label).join(' ')]
+    .join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
 function parseGamePayload(body, oldGame) {
   const title = String(body.title || '').trim();
   const intro = String(body.intro || '').trim();
   const category = String(body.category || '').trim();
+  const status = String(body.status || '正式版').trim();
   const videoUrl = String(body.videoUrl || '').trim();
   const rawUrls = Array.isArray(body.urls) ? body.urls : [];
   const rawShots = Array.isArray(body.screenshots) ? body.screenshots : [];
+  const tags = Array.isArray(body.tags)
+    ? body.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, MAX_TAGS)
+    : [];
 
   if (title.length < 1 || title.length > 40) return { error: '游戏名需为 1-40 个字符' };
   if (intro.length < 1 || intro.length > 500) return { error: '简介需为 1-500 个字符' };
   if (!CATEGORIES.includes(category)) return { error: '请选择一个分类' };
+  if (!STATUSES.includes(status)) return { error: '请选择作品状态' };
   if (videoUrl && !isValidUrl(videoUrl)) return { error: '视频链接需以 http:// 或 https:// 开头' };
+  if (tags.some((t) => t.length > 10)) return { error: '单个标签不超过 10 个字' };
+  const banned = BAD_WORDS.find((w) => (title + intro + tags.join('')).includes(w));
+  if (banned) return { error: '内容包含不允许的词汇：' + banned };
 
   const urls = [];
   const oldTitles = {};
   if (oldGame) {
-    (oldGame.urls || []).forEach((u) => { if (u.title) oldTitles[u.url] = { title: u.title, titleAt: u.titleAt }; });
+    (oldGame.urls || []).forEach((u) => {
+      oldTitles[u.url] = { title: u.title, titleAt: u.titleAt, ok: u.ok, failCount: u.failCount, lastCheck: u.lastCheck, clicks: u.clicks };
+    });
   }
   for (const item of rawUrls) {
     const value = String((item && item.url) || '').trim();
     const label = String((item && item.label) || '').trim().slice(0, 20);
     if (!value) continue;
     if (!isValidUrl(value)) return { error: `网址格式不正确：${value}` };
-    urls.push(Object.assign({ label: label || '链接', url: value, title: '', titleAt: 0 }, oldTitles[value] || {}));
+    urls.push(Object.assign({ label: label || '链接', url: value, title: '', titleAt: 0, ok: true, failCount: 0, lastCheck: 0, clicks: 0 }, oldTitles[value] || {}));
   }
-  if (urls.length === 0) return { error: '至少填写一个游戏网址' };
-  if (urls.length > 8) return { error: '最多添加 8 个网址' };
+  if (!urls.length) return { error: '至少填写一个游戏网址' };
+  if (urls.length > MAX_URLS) return { error: '最多添加 ' + MAX_URLS + ' 个网址' };
 
   const screenshots = rawShots
     .map((s) => String(s || '').trim())
     .filter((s) => /^\/uploads\/[a-f0-9]+\.(png|jpg|webp)$/.test(s))
     .slice(0, MAX_SCREENSHOTS);
-  if (screenshots.length !== Math.min(rawShots.filter((s) => String(s || '').trim()).length, MAX_SCREENSHOTS)) {
+  const provided = rawShots.filter((s) => String(s || '').trim()).length;
+  if (screenshots.length !== Math.min(provided, MAX_SCREENSHOTS)) {
     return { error: '截图地址无效，请重新上传' };
   }
 
-  return { value: { title, intro, category, videoUrl, urls, screenshots } };
+  return { value: { title, intro, category, status, tags, videoUrl, urls, screenshots } };
 }
 
-/* ---------------- 业务接口 ---------------- */
-
+/* ==================== 业务接口 ==================== */
 async function handleApi(req, res, pathname) {
   const method = req.method.toUpperCase();
+  const url = new URL(req.url, 'http://localhost');
+  const qp = url.searchParams;
   refreshDB();
 
-  /* --- 注册 --- */
+  /* 注册 */
   if (pathname === '/api/register' && method === 'POST') {
+    if (!hit('reg:' + clientIP(req), 5, 3600e3)) return sendJSON(res, 429, { ok: false, message: '注册过于频繁，请稍后再试' });
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
-
     if (!/^[a-zA-Z0-9_\u4e00-\u9fa5]{3,20}$/.test(username)) {
       return sendJSON(res, 400, { ok: false, message: '账号名为 3-20 位，支持中英文、数字、下划线' });
     }
-    if (password.length < 6 || password.length > 64) {
-      return sendJSON(res, 400, { ok: false, message: '密码长度需在 6-64 位之间' });
-    }
+    if (password.length < 6 || password.length > 64) return sendJSON(res, 400, { ok: false, message: '密码长度需在 6-64 位之间' });
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       return sendJSON(res, 409, { ok: false, message: '该账号名已被注册' });
     }
-
     const { salt, hash } = hashPassword(password);
-    const user = { id: uid(), username, salt, hash, createdAt: new Date().toISOString() };
+    const user = normalizeUser({
+      id: uid(), username, salt, hash, createdAt: nowISO(),
+      role: db.users.length === 0 ? 'admin' : 'user'
+    });
     db.users.push(user);
     saveDB();
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
@@ -433,88 +634,170 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  /* --- 登录 --- */
+  /* 登录 */
   if (pathname === '/api/login' && method === 'POST') {
+    if (!hit('login:' + clientIP(req), 12, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试过于频繁，请 10 分钟后再试' });
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
     const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
-
-    if (!user || !verifyPassword(password, user)) {
-      return sendJSON(res, 401, { ok: false, message: '账号名或密码不正确' });
-    }
+    if (!user || !verifyPassword(password, user)) return sendJSON(res, 401, { ok: false, message: '账号名或密码不正确' });
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
       'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
     });
   }
 
-  /* --- 退出 --- */
   if (pathname === '/api/logout' && method === 'POST') {
-    return sendJSON(res, 200, { ok: true }, {
-      'Set-Cookie': sessionCookie(req, '', 0)
-    });
+    return sendJSON(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
   }
 
-  /* --- 当前用户 --- */
+  /* 当前用户 */
   if (pathname === '/api/me' && method === 'GET') {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
-    const count = db.games.filter((g) => g.ownerId === user.id).length;
-    return sendJSON(res, 200, { ok: true, user: publicUser(user), gameCount: count });
+    const unread = (user.notifications || []).filter((n) => !n.read).length;
+    return sendJSON(res, 200, {
+      ok: true,
+      user: Object.assign(publicUser(user), { role: user.role }),
+      gameCount: db.games.filter((g) => g.ownerId === user.id).length,
+      unread
+    });
   }
 
-  /* --- 分类 --- */
+  /* 通知 */
+  if (pathname === '/api/me/notifications' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    const items = (user.notifications || []).slice(0, 50);
+    return sendJSON(res, 200, { ok: true, items, unread: items.filter((n) => !n.read).length });
+  }
+  if (pathname === '/api/me/notifications/read' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    (user.notifications || []).forEach((n) => { n.read = true; });
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  /* 作者数据看板 */
+  if (pathname === '/api/me/stats' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    const mine = db.games.filter((g) => g.ownerId === user.id);
+    const totals = { games: mine.length, views: 0, clicks: 0, comments: 0, ratings: 0, favorites: 0, followers: (user.followers || []).length };
+    const rows = mine.map((g) => {
+      const r = ratingStats(g);
+      totals.views += g.views || 0;
+      totals.clicks += g.clicks || 0;
+      totals.comments += (g.comments || []).length;
+      totals.ratings += r.count;
+      totals.favorites += (g.favorites || []).length;
+      return {
+        id: g.id, title: g.title, views: g.views || 0, clicks: g.clicks || 0,
+        ctr: g.views ? Math.round((g.clicks / g.views) * 1000) / 10 : 0,
+        rating: r, comments: (g.comments || []).length, favorites: (g.favorites || []).length,
+        archived: !!g.archived, broken: isBroken(g), updatedAt: g.updatedAt
+      };
+    });
+    totals.ctr = totals.views ? Math.round((totals.clicks / totals.views) * 1000) / 10 : 0;
+    return sendJSON(res, 200, { ok: true, totals, games: rows });
+  }
+
+  /* 元信息 */
   if (pathname === '/api/meta' && method === 'GET') {
-    return sendJSON(res, 200, { ok: true, categories: CATEGORIES, maxScreenshots: MAX_SCREENSHOTS });
+    const tags = {};
+    db.games.forEach((g) => (g.tags || []).forEach((t) => { tags[t] = (tags[t] || 0) + 1; }));
+    return sendJSON(res, 200, {
+      ok: true,
+      categories: CATEGORIES,
+      statuses: STATUSES,
+      maxScreenshots: MAX_SCREENSHOTS,
+      maxTags: MAX_TAGS,
+      maxUrls: MAX_URLS,
+      hotTags: Object.keys(tags).sort((a, b) => tags[b] - tags[a]).slice(0, 18)
+    });
   }
 
-  /* --- 截图上传 --- */
+  /* 上传 */
   if (pathname === '/api/upload' && method === 'POST') {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('up:' + user.id, 60, 3600e3)) return sendJSON(res, 429, { ok: false, message: '上传过于频繁' });
     const body = await readBody(req, 4 * 1024 * 1024);
     const saved = saveScreenshot(body.data);
     if (saved.error) return sendJSON(res, 400, { ok: false, message: saved.error });
     return sendJSON(res, 200, { ok: true, url: saved.url });
   }
 
-  /* --- 游戏列表 / 搜索 --- */
-  if (pathname === '/api/games' && method === 'GET') {
-    const url = new URL(req.url, 'http://localhost');
-    const mine = url.searchParams.get('mine') === '1';
-    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-    const category = String(url.searchParams.get('category') || '').trim();
-    const sort = String(url.searchParams.get('sort') || 'new');
-    const user = getSessionUser(req);
-    if (mine && !user) return sendJSON(res, 401, { ok: false, message: '未登录' });
-
-    let list = db.games.filter((g) => (mine ? g.ownerId === user.id : true));
-    if (category && category !== '全部' && CATEGORIES.includes(category)) {
-      list = list.filter((g) => (g.category || '其他') === category);
+  /* 首页聚合 */
+  if (pathname === '/api/discover' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    const pool = visibleGames({});
+    const dayAgo = now() - 2 * 864e5;
+    const fresh = pool.filter((g) => new Date(g.createdAt).getTime() > dayAgo);
+    const sections = [
+      { key: 'fresh', title: '今日新作', sub: '最近 48 小时上线的作品', games: sortGames(fresh.length ? fresh : pool, 'new').slice(0, 8) },
+      { key: 'updated', title: '最近更新', sub: '作者刚刚改过的作品', games: sortGames(pool.filter((g) => (g.revisions || []).length), 'updated').slice(0, 8) },
+      { key: 'top', title: '评分榜', sub: '至少 3 人评分，按加权分排序', games: sortGames(pool.filter((g) => (g.ratings || []).length >= 3), 'rating').slice(0, 8) },
+      { key: 'hidden', title: '冷门佳作', sub: '评分人数少的作品，给它们一次曝光', games: sortGames(pool.filter((g) => (g.ratings || []).length > 0 && (g.ratings || []).length <= 4 && ratingStats(g).avg >= 3.5), 'random').slice(0, 8) },
+      { key: 'random', title: '随机逛逛', sub: '每小时轮换，翻到平时看不到的作品', games: sortGames(pool, 'random').slice(0, 8) }
+    ];
+    let feed = [];
+    if (viewer) {
+      const following = viewer.following || [];
+      feed = sortGames(pool.filter((g) => following.includes(g.ownerId) && g.ownerId !== viewer.id), 'updated').slice(0, 6);
     }
-    if (q) {
-      list = list.filter((g) => {
-        const hay = [g.title, g.intro, g.ownerName, g.category, (g.urls || []).map((u) => u.label).join(' ')]
-          .join(' ').toLowerCase();
-        return hay.includes(q);
-      });
-    }
-
-    const decorated = list.map((g) => decorateGame(g, user, { withUrls: false }));
-    if (sort === 'rating') {
-      decorated.sort((a, b) => (b.rating.avg - a.rating.avg) || (b.rating.count - a.rating.count));
-    } else if (sort === 'comments') {
-      decorated.sort((a, b) => b.commentCount - a.commentCount);
-    } else {
-      decorated.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    }
-    return sendJSON(res, 200, { ok: true, games: decorated, total: decorated.length });
+    return sendJSON(res, 200, {
+      ok: true,
+      stats: { games: pool.length, users: db.users.length, ratings: db.games.reduce((n, g) => n + (g.ratings || []).length, 0) },
+      sections, feed
+    });
   }
 
-  /* --- 发布 --- */
+  /* 列表 / 搜索 */
+  if (pathname === '/api/games' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    const mine = qp.get('mine') === '1';
+    const fav = qp.get('favorites') === '1';
+    const q = String(qp.get('q') || '').trim();
+    const category = String(qp.get('category') || '').trim();
+    const tag = String(qp.get('tag') || '').trim();
+    const status = String(qp.get('status') || '').trim();
+    const sort = String(qp.get('sort') || 'new');
+    const includeArchived = qp.get('archived') === '1';
+    const includeBroken = qp.get('broken') === '1';
+    const page = Math.max(1, Number(qp.get('page')) || 1);
+    const pageSize = Math.min(48, Math.max(6, Number(qp.get('pageSize')) || 24));
+    if ((mine || fav) && !viewer) return sendJSON(res, 401, { ok: false, message: '未登录' });
+
+    let list = visibleGames({ includeArchived, includeBroken });
+    if (mine) {
+      list = db.games.filter((g) => g.ownerId === viewer.id && !g.hidden &&
+        (includeArchived || !g.archived) && (includeBroken || !isBroken(g)));
+    }
+    if (fav) list = list.filter((g) => (g.favorites || []).includes(viewer.id));
+    if (category && category !== '全部' && CATEGORIES.includes(category)) list = list.filter((g) => g.category === category);
+    if (tag) list = list.filter((g) => (g.tags || []).includes(tag));
+    if (status && STATUSES.includes(status)) list = list.filter((g) => g.status === status);
+    if (q) list = list.filter((g) => matchesQuery(g, q));
+
+    const sorted = sortGames(list, sort);
+    const total = sorted.length;
+    const slice = sorted.slice((page - 1) * pageSize, page * pageSize);
+    return sendJSON(res, 200, {
+      ok: true,
+      games: slice.map((g) => cardGame(g, viewer)),
+      total, page, pageSize,
+      hasMore: page * pageSize < total
+    });
+  }
+
+  /* 发布 */
   if (pathname === '/api/games' && method === 'POST') {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('post10:' + user.id, 2, 600e3)) return sendJSON(res, 429, { ok: false, message: '发布太快了，休息几分钟再发' });
+    if (!hit('postday:' + user.id, 6, 864e5)) return sendJSON(res, 429, { ok: false, message: '今天发布已达上限（6 个）' });
 
     const body = await readBody(req);
     const parsed = parseGamePayload(body, null);
@@ -525,36 +808,61 @@ async function handleApi(req, res, pathname) {
       id: uid(),
       ownerId: user.id,
       ownerName: user.username,
-      title: v.title,
-      intro: v.intro,
-      category: v.category,
-      videoUrl: v.videoUrl,
-      urls: v.urls,
-      screenshots: v.screenshots,
-      ratings: [],
-      comments: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+      title: v.title, intro: v.intro, category: v.category, status: v.status,
+      tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
+      createdAt: nowISO(), updatedAt: nowISO()
     });
     db.games.push(game);
+    // 通知粉丝
+    (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '#/game/' + game.id));
     saveDB();
-    return sendJSON(res, 200, { ok: true, game: decorateGame(game, user, { withUrls: true, withComments: true }) });
+    return sendJSON(res, 200, { ok: true, game: cardGame(game, user) });
   }
 
-  /* --- 单个游戏：详情 / 编辑 / 删除 --- */
+  /* 单个游戏 */
   const gameMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)$/);
   if (gameMatch) {
     const game = db.games.find((g) => g.id === gameMatch[1]);
-    if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
+    if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在或已下架' });
     const viewer = getSessionUser(req);
 
     if (method === 'GET') {
+      // 曝光计数（同一访客同一天只算一次；作者编辑时用 noview=1 跳过）
+      const key = (parseCookies(req).sid || clientIP(req)) + ':' + game.id + ':' + new Date().toDateString();
+      if (qp.get('noview') !== '1' && !viewSeen.has(key)) {
+        viewSeen.add(key);
+        game.views = (game.views || 0) + 1;
+        saveDB();
+      }
       await ensureTitles(game);
-      return sendJSON(res, 200, { ok: true, game: decorateGame(game, viewer, { withUrls: true, withComments: true }) });
+      saveDB();
+      const isOwner = !!(viewer && viewer.id === game.ownerId);
+      const related = sortGames(visibleGames({}).filter((g) => g.id !== game.id && g.category === game.category), 'rating').slice(0, 4);
+      const more = sortGames(visibleGames({}).filter((g) => g.id !== game.id && g.ownerId === game.ownerId), 'new').slice(0, 4);
+      return sendJSON(res, 200, {
+        ok: true,
+        game: Object.assign(cardGame(game, viewer), {
+          videoUrl: game.videoUrl,
+          screenshots: game.screenshots || [],
+          urls: game.urls.map((u) => ({
+            label: u.label,
+            title: u.title || u.label || hostOf(u.url) || '游戏入口',
+            host: hostOf(u.url),
+            ok: u.ok,
+            clicks: u.clicks || 0,
+            url: u.url
+          })),
+          revisions: (game.revisions || []).slice(-5).reverse(),
+          ownerCreatedAt: (db.users.find((u) => u.id === game.ownerId) || {}).createdAt || '',
+          related: related.map((g) => cardGame(g, viewer)),
+          more: more.map((g) => cardGame(g, viewer)),
+          canManage: isOwner
+        })
+      });
     }
 
     if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
-    if (game.ownerId !== viewer.id) return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
+    if (game.ownerId !== viewer.id && viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
 
     if (method === 'DELETE') {
       (game.screenshots || []).forEach(removeScreenshot);
@@ -568,6 +876,8 @@ async function handleApi(req, res, pathname) {
       if (!Array.isArray(body.urls)) body.urls = game.urls;
       if (!Array.isArray(body.screenshots)) body.screenshots = game.screenshots;
       if (!body.category) body.category = game.category;
+      if (!body.status) body.status = game.status;
+      if (!Array.isArray(body.tags)) body.tags = game.tags;
       if (body.videoUrl === undefined) body.videoUrl = game.videoUrl;
 
       const parsed = parseGamePayload(body, game);
@@ -575,95 +885,278 @@ async function handleApi(req, res, pathname) {
       const v = parsed.value;
 
       (game.screenshots || []).forEach((s) => { if (!v.screenshots.includes(s)) removeScreenshot(s); });
+      const changed = [];
+      if (game.title !== v.title) changed.push('游戏名');
+      if (game.intro !== v.intro) changed.push('简介');
+      if (game.category !== v.category) changed.push('分类');
+      if (game.status !== v.status) changed.push('状态');
+      if (game.screenshots.join() !== v.screenshots.join()) changed.push('截图');
+      if (game.urls.map((u) => u.url).join() !== v.urls.map((u) => u.url).join()) changed.push('网址');
+
       Object.assign(game, {
-        title: v.title,
-        intro: v.intro,
-        category: v.category,
-        videoUrl: v.videoUrl,
-        urls: v.urls,
-        screenshots: v.screenshots,
-        updatedAt: new Date().toISOString()
+        title: v.title, intro: v.intro, category: v.category, status: v.status,
+        tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
+        archived: false, updatedAt: nowISO()
       });
+      if (changed.length) {
+        game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed }]).slice(-20);
+        (game.favorites || []).forEach((fid) => notify(fid, `你收藏的《${game.title}》更新了：${changed.join('、')}`, '#/game/' + game.id));
+      }
       saveDB();
-      return sendJSON(res, 200, { ok: true, game: decorateGame(game, viewer, { withUrls: true, withComments: true }) });
+      return sendJSON(res, 200, { ok: true, game: cardGame(game, viewer) });
     }
   }
 
-  /* --- 评分 --- */
-  const rateMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/rating$/);
+  /* 评分 */
+  const rateMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/rate$/);
   if (rateMatch && method === 'POST') {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录后评分' });
+    if (!hit('rate:' + user.id, 60, 3600e3)) return sendJSON(res, 429, { ok: false, message: '评分过于频繁' });
     const game = db.games.find((g) => g.id === rateMatch[1]);
     if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
-
+    if (game.ownerId === user.id) return sendJSON(res, 400, { ok: false, message: '不能给自己的作品评分' });
     const body = await readBody(req);
     const score = Number(body.score);
-    if (!Number.isInteger(score) || score < 1 || score > 5) {
-      return sendJSON(res, 400, { ok: false, message: '评分需为 1-5 星' });
-    }
+    if (!Number.isInteger(score) || score < 1 || score > 5) return sendJSON(res, 400, { ok: false, message: '评分需为 1-5 星' });
+
     game.ratings = game.ratings || [];
     const exist = game.ratings.find((r) => r.userId === user.id);
     if (exist) {
       exist.score = score;
-      exist.updatedAt = new Date().toISOString();
+      exist.updatedAt = nowISO();
     } else {
-      game.ratings.push({ userId: user.id, score, updatedAt: new Date().toISOString() });
+      game.ratings.push({ userId: user.id, score, createdAt: nowISO(), updatedAt: nowISO() });
     }
+    if (game.ratings.length === 1) notify(game.ownerId, `《${game.title}》收到了第一条评分`, '#/game/' + game.id);
     saveDB();
-    return sendJSON(res, 200, { ok: true, rating: Object.assign(ratingOf(game), { mine: score }) });
+    const r = ratingStats(game);
+    return sendJSON(res, 200, { ok: true, rating: { avg: r.avg, count: r.count, low: r.count < 3, mine: score } });
   }
 
-  /* --- 评论 --- */
-  const commentMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/comments$/);
-  if (commentMatch && method === 'POST') {
-    const user = getSessionUser(req);
-    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录后评论' });
-    const game = db.games.find((g) => g.id === commentMatch[1]);
+  /* 评论列表 / 发表 */
+  const commentsMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/comments$/);
+  if (commentsMatch) {
+    const game = db.games.find((g) => g.id === commentsMatch[1]);
     if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
+    const viewer = getSessionUser(req);
 
-    const body = await readBody(req);
-    const content = String(body.content || '').trim();
-    if (content.length < 1 || content.length > 300) {
-      return sendJSON(res, 400, { ok: false, message: '评论需为 1-300 个字符' });
+    if (method === 'GET') {
+      const sort = String(qp.get('sort') || 'new');
+      let list = (game.comments || []).slice();
+      if (sort === 'old') list.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      else if (sort === 'top') list.sort((a, b) => (b.likes || []).length - (a.likes || []).length);
+      else list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      const comments = list.slice(0, 200).map((c) => ({
+        id: c.id, userId: c.userId, username: c.username, content: c.content,
+        createdAt: c.createdAt, parentId: c.parentId || '', replyTo: c.replyTo || '',
+        likeCount: (c.likes || []).length,
+        liked: !!(viewer && (c.likes || []).includes(viewer.id)),
+        canDelete: !!(viewer && (viewer.id === c.userId || viewer.id === game.ownerId || viewer.role === 'admin'))
+      }));
+      return sendJSON(res, 200, { ok: true, comments, total: (game.comments || []).length });
     }
-    game.comments = game.comments || [];
-    if (game.comments.length >= 500) {
-      return sendJSON(res, 400, { ok: false, message: '该游戏评论数已达上限' });
+
+    if (method === 'POST') {
+      if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录后评论' });
+      if (!hit('cmt:' + viewer.id, 30, 3600e3)) return sendJSON(res, 429, { ok: false, message: '评论太频繁，休息一下' });
+      const body = await readBody(req);
+      const content = String(body.content || '').trim();
+      if (content.length < 1 || content.length > 300) return sendJSON(res, 400, { ok: false, message: '评论需为 1-300 个字符' });
+      if (BAD_WORDS.some((w) => content.includes(w))) return sendJSON(res, 400, { ok: false, message: '评论包含不允许的词汇' });
+      game.comments = game.comments || [];
+      if (game.comments.length >= 500) return sendJSON(res, 400, { ok: false, message: '该游戏评论数已达上限' });
+
+      const parentId = String(body.parentId || '');
+      let replyTo = '';
+      if (parentId) {
+        const parent = game.comments.find((c) => c.id === parentId);
+        if (parent) {
+          replyTo = parent.username;
+          if (parent.userId !== viewer.id) notify(parent.userId, `${viewer.username} 回复了你的评论（《${game.title}》）`, '#/game/' + game.id);
+        }
+      }
+      const comment = {
+        id: uid(), userId: viewer.id, username: viewer.username,
+        content, parentId: parentId || '', replyTo, likes: [], createdAt: nowISO()
+      };
+      game.comments.push(comment);
+      if (game.ownerId !== viewer.id) notify(game.ownerId, `${viewer.username} 评论了《${game.title}》`, '#/game/' + game.id);
+      saveDB();
+      return sendJSON(res, 200, { ok: true, comment: Object.assign(comment, { likeCount: 0, liked: false, canDelete: true }), commentCount: game.comments.length });
     }
-    const comment = {
-      id: uid(),
-      userId: user.id,
-      username: user.username,
-      content,
-      createdAt: new Date().toISOString()
-    };
-    game.comments.push(comment);
-    saveDB();
-    return sendJSON(res, 200, { ok: true, comment, commentCount: game.comments.length });
   }
 
-  const delCommentMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/comments\/([a-f0-9]+)$/);
-  if (delCommentMatch && method === 'DELETE') {
-    const user = getSessionUser(req);
-    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
-    const game = db.games.find((g) => g.id === delCommentMatch[1]);
+  /* 评论点赞 / 删除 */
+  const cmtOne = pathname.match(/^\/api\/games\/([a-f0-9]+)\/comments\/([a-f0-9]+)(\/like)?$/);
+  if (cmtOne) {
+    const game = db.games.find((g) => g.id === cmtOne[1]);
     if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
-    const comment = (game.comments || []).find((c) => c.id === delCommentMatch[2]);
+    const comment = (game.comments || []).find((c) => c.id === cmtOne[2]);
     if (!comment) return sendJSON(res, 404, { ok: false, message: '评论不存在' });
-    if (comment.userId !== user.id && game.ownerId !== user.id) {
-      return sendJSON(res, 403, { ok: false, message: '无权删除该评论' });
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+
+    if (cmtOne[3] && method === 'POST') {
+      comment.likes = comment.likes || [];
+      const i = comment.likes.indexOf(viewer.id);
+      if (i >= 0) comment.likes.splice(i, 1);
+      else comment.likes.push(viewer.id);
+      saveDB();
+      return sendJSON(res, 200, { ok: true, likeCount: comment.likes.length, liked: i < 0 });
     }
-    game.comments = game.comments.filter((c) => c.id !== comment.id);
+    if (!cmtOne[3] && method === 'DELETE') {
+      if (comment.userId !== viewer.id && game.ownerId !== viewer.id && viewer.role !== 'admin') {
+        return sendJSON(res, 403, { ok: false, message: '无权删除该评论' });
+      }
+      game.comments = game.comments.filter((c) => c.id !== comment.id);
+      saveDB();
+      return sendJSON(res, 200, { ok: true, commentCount: game.comments.length });
+    }
+  }
+
+  /* 收藏 / 点赞 / 点击 / 举报 / 检查链接 */
+  const actMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/(favorite|like|click|report|check)$/);
+  if (actMatch) {
+    const game = db.games.find((g) => g.id === actMatch[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
+    const viewer = getSessionUser(req);
+    const action = actMatch[2];
+
+    if (action === 'click') {
+      if (method !== 'POST') return sendJSON(res, 405, { ok: false, message: '方法不允许' });
+      const body = await readBody(req);
+      const idx = Number(body.index) || 0;
+      const item = game.urls[idx];
+      if (!item) return sendJSON(res, 400, { ok: false, message: '入口不存在' });
+      item.clicks = (item.clicks || 0) + 1;
+      game.clicks = (game.clicks || 0) + 1;
+      saveDB();
+      return sendJSON(res, 200, { ok: true });
+    }
+
+    if (action === 'check') {
+      if (method !== 'POST') return sendJSON(res, 405, { ok: false, message: '方法不允许' });
+      if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+      await runLinkCheck(game.id);
+      const dead = game.urls.filter((u) => !u.ok).length;
+      return sendJSON(res, 200, { ok: true, dead, total: game.urls.length });
+    }
+
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+
+    if (action === 'favorite' || action === 'like') {
+      if (method !== 'POST') return sendJSON(res, 405, { ok: false, message: '方法不允许' });
+      const field = action === 'favorite' ? 'favorites' : 'likes';
+      game[field] = game[field] || [];
+      const i = game[field].indexOf(viewer.id);
+      if (i >= 0) game[field].splice(i, 1);
+      else {
+        game[field].push(viewer.id);
+        if (action === 'favorite' && game.ownerId !== viewer.id) {
+          notify(game.ownerId, `${viewer.username} 收藏了《${game.title}》`, '#/game/' + game.id);
+        }
+      }
+      saveDB();
+      return sendJSON(res, 200, {
+        ok: true,
+        active: i < 0,
+        count: game[field].length
+      });
+    }
+
+    if (action === 'report') {
+      if (method !== 'POST') return sendJSON(res, 405, { ok: false, message: '方法不允许' });
+      if (!hit('report:' + viewer.id, 10, 864e5)) return sendJSON(res, 429, { ok: false, message: '举报提交过于频繁' });
+      const body = await readBody(req);
+      const reason = String(body.reason || '').trim().slice(0, 200);
+      if (!reason) return sendJSON(res, 400, { ok: false, message: '请填写举报原因' });
+      db.reports = db.reports || [];
+      if (db.reports.some((r) => r.gameId === game.id && r.userId === viewer.id && r.status === 'open')) {
+        return sendJSON(res, 400, { ok: false, message: '你已举报过，正在处理' });
+      }
+      db.reports.push({ id: uid(), gameId: game.id, gameTitle: game.title, userId: viewer.id, username: viewer.username, reason, status: 'open', createdAt: nowISO() });
+      saveDB();
+      return sendJSON(res, 200, { ok: true });
+    }
+  }
+
+  /* 作者主页 / 关注 */
+  const userMatch = pathname.match(/^\/api\/users\/([a-f0-9]+)$/);
+  if (userMatch && method === 'GET') {
+    const target = db.users.find((u) => u.id === userMatch[1]);
+    if (!target) return sendJSON(res, 404, { ok: false, message: '用户不存在' });
+    const viewer = getSessionUser(req);
+    const games = visibleGames({}).filter((g) => g.ownerId === target.id);
+    return sendJSON(res, 200, {
+      ok: true,
+      user: {
+        id: target.id, username: target.username, createdAt: target.createdAt,
+        gameCount: games.length,
+        followers: (target.followers || []).length,
+        following: (target.following || []).length,
+        followed: !!(viewer && (viewer.following || []).includes(target.id)),
+        isMe: !!(viewer && viewer.id === target.id)
+      },
+      games: sortGames(games, 'new').map((g) => cardGame(g, viewer))
+    });
+  }
+
+  const followMatch = pathname.match(/^\/api\/users\/([a-f0-9]+)\/follow$/);
+  if (followMatch && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const target = db.users.find((u) => u.id === followMatch[1]);
+    if (!target) return sendJSON(res, 404, { ok: false, message: '用户不存在' });
+    if (target.id === viewer.id) return sendJSON(res, 400, { ok: false, message: '不能关注自己' });
+    target.followers = target.followers || [];
+    viewer.following = viewer.following || [];
+    const i = viewer.following.indexOf(target.id);
+    if (i >= 0) {
+      viewer.following.splice(i, 1);
+      target.followers = target.followers.filter((x) => x !== viewer.id);
+    } else {
+      viewer.following.push(target.id);
+      target.followers.push(viewer.id);
+      notify(target.id, `${viewer.username} 关注了你`, '#/u/' + viewer.id);
+    }
     saveDB();
-    return sendJSON(res, 200, { ok: true, commentCount: game.comments.length });
+    return sendJSON(res, 200, { ok: true, followed: i < 0, followers: target.followers.length });
+  }
+
+  /* 管理：举报列表 / 隐藏作品 */
+  if (pathname === '/api/admin/reports' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '无权限' });
+    return sendJSON(res, 200, { ok: true, items: (db.reports || []).slice().reverse().slice(0, 100) });
+  }
+  const adminReport = pathname.match(/^\/api\/admin\/reports\/([a-f0-9]+)$/);
+  if (adminReport && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '无权限' });
+    const r = (db.reports || []).find((x) => x.id === adminReport[1]);
+    if (!r) return sendJSON(res, 404, { ok: false, message: '举报不存在' });
+    const body = await readBody(req);
+    r.status = String(body.status || 'closed');
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+  const adminHide = pathname.match(/^\/api\/admin\/games\/([a-f0-9]+)\/hide$/);
+  if (adminHide && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '无权限' });
+    const game = db.games.find((g) => g.id === adminHide[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '游戏不存在' });
+    const body = await readBody(req);
+    game.hidden = !!body.hidden;
+    saveDB();
+    return sendJSON(res, 200, { ok: true, hidden: game.hidden });
   }
 
   return sendJSON(res, 404, { ok: false, message: '接口不存在' });
 }
 
-/* ---------------- 静态资源 ---------------- */
-
+/* ==================== 静态资源 ==================== */
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -687,7 +1180,8 @@ function serveFile(res, filePath) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400'
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400',
+      'X-Content-Type-Options': 'nosniff'
     });
     fs.createReadStream(filePath).pipe(res);
   });
@@ -695,8 +1189,6 @@ function serveFile(res, filePath) {
 
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
-
-  // 上传的截图
   if (rel.startsWith('/uploads/')) {
     const name = path.basename(rel);
     if (!/^[a-f0-9]+\.(png|jpg|webp)$/.test(name)) {
@@ -705,10 +1197,8 @@ function serveStatic(req, res, pathname) {
     }
     return serveFile(res, path.join(UPLOAD_DIR, name));
   }
-
   if (rel === '/' || rel === '') rel = '/index.html';
   const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
-
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('403 Forbidden');
@@ -716,21 +1206,54 @@ function serveStatic(req, res, pathname) {
   serveFile(res, filePath);
 }
 
-/* ---------------- 服务启动 ---------------- */
+/* ==================== 维护任务 ==================== */
+const viewSeen = new Set();
 
+function maintenance() {
+  const cutoff = now() - ARCHIVE_DAYS * 864e5;
+  let changed = false;
+  for (const g of db.games) {
+    let last = new Date(g.updatedAt || g.createdAt).getTime();
+    (g.ratings || []).forEach((r) => { last = Math.max(last, new Date(r.updatedAt || r.createdAt || 0).getTime()); });
+    (g.comments || []).forEach((c) => { last = Math.max(last, new Date(c.createdAt).getTime()); });
+    const shouldArchive = last < cutoff && !g.hidden && (g.ratings || []).length + (g.comments || []).length < 50;
+    if (g.archived !== shouldArchive) {
+      g.archived = shouldArchive;
+      changed = true;
+    }
+  }
+  if (viewSeen.size > 20000) viewSeen.clear();
+  if (changed) saveDB();
+}
+
+/* ==================== 启动 ==================== */
 loadDB();
+snapshotIfNeeded();
 
 const server = http.createServer((req, res) => {
   const pathname = (req.url || '/').split('?')[0];
 
+  if (pathname === '/api/health') return sendJSON(res, 200, { ok: true, at: nowISO() });
+
   if (pathname.startsWith('/api/')) {
+    // 简单同源校验，挡住跨站写入
+    if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (origin) {
+        try {
+          if (new URL(origin).host !== req.headers.host) {
+            return sendJSON(res, 403, { ok: false, message: '非法来源' });
+          }
+        } catch (e) {
+          return sendJSON(res, 403, { ok: false, message: '非法来源' });
+        }
+      }
+    }
     handleApi(req, res, pathname).catch((err) => {
       console.error('[api]', err);
       if (!res.headersSent) {
-        sendJSON(res, err.message === '请求格式错误' || err.message === '请求体过大' ? 400 : 500, {
-          ok: false,
-          message: err.message || '服务器内部错误'
-        });
+        const bad = err.message === '请求格式错误' || err.message === '请求体过大';
+        sendJSON(res, bad ? 400 : 500, { ok: false, message: err.message || '服务器内部错误' });
       }
     });
     return;
@@ -740,10 +1263,16 @@ const server = http.createServer((req, res) => {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('405 Method Not Allowed');
   }
-
   serveStatic(req, res, pathname);
 });
 
 server.listen(PORT, () => {
-  console.log(`GameHub 已启动： http://localhost:${PORT}`);
+  console.log(`GameHub v2 已启动： http://localhost:${PORT}`);
+  maintenance();
+  setTimeout(() => runLinkCheck(), 15000);
+  setInterval(maintenance, 3600e3).unref();
+  setInterval(() => runLinkCheck(), 6 * 3600e3).unref();
+  setInterval(() => { try { if (!fs.existsSync(DB_FILE)) return; snapshotIfNeeded(); } catch (e) {} }, 6 * 3600e3).unref();
 });
+
+process.on('SIGTERM', () => { try { if (saveTimer) { clearTimeout(saveTimer); fs.writeFileSync(DB_FILE + '.tmp', JSON.stringify(db)); fs.renameSync(DB_FILE + '.tmp', DB_FILE); } } catch (e) {} process.exit(0); });
