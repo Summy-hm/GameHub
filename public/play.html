@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>开始游戏 · GameHub</title>
+<title>游戏详情 · GameHub</title>
 <style>
   :root{
     --bg:#080b12; --panel:rgba(255,255,255,.055); --line:rgba(255,255,255,.1);
@@ -22,8 +22,8 @@
       radial-gradient(800px 520px at 20% -10%, rgba(124,92,255,.22), transparent 62%),
       radial-gradient(700px 500px at 95% 5%, rgba(34,211,238,.14), transparent 58%);
   }
-  .wrap{position:relative;width:min(760px,100%)}
-  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
+  .wrap{position:relative;width:min(820px,100%)}
+  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
   .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.4px;font-size:14px}
   .logo-mark{
     width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:16px;
@@ -36,25 +36,49 @@
   .back:hover{color:#e6ecff;background:rgba(255,255,255,.08)}
 
   .game-head{
-    padding:26px 26px 24px;border-radius:20px;border:1px solid var(--line);
+    padding:26px;border-radius:20px;border:1px solid var(--line);
     background:linear-gradient(160deg,rgba(124,92,255,.16),rgba(255,255,255,.03));
-    margin-bottom:22px;
+    margin-bottom:18px;
   }
-  .game-head .kicker{font-size:12px;letter-spacing:2px;color:#9aa6c2;margin-bottom:10px}
-  .game-head h1{margin:0 0 10px;font-size:28px;line-height:1.3}
-  .game-head .meta{font-size:12.5px;color:var(--muted)}
-  .game-head .intro{margin:14px 0 0;color:#c3cde5;font-size:14px;line-height:1.8;white-space:pre-wrap}
+  .kicker{font-size:12px;letter-spacing:2px;color:#9aa6c2;margin-bottom:10px}
+  .game-head h1{margin:0 0 12px;font-size:28px;line-height:1.3}
+  .badge-cat{
+    display:inline-flex;align-items:center;padding:4px 11px;border-radius:999px;font-size:11.5px;
+    color:#c9bdff;background:rgba(124,92,255,.18);border:1px solid rgba(124,92,255,.38);
+  }
+  .meta{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:6px}
+  .intro{margin:14px 0 0;color:#c3cde5;font-size:14px;line-height:1.85;white-space:pre-wrap}
 
-  .hint{display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:#8b98b7;margin:0 0 14px;line-height:1.7}
+  .section{
+    margin-top:18px;padding:20px 22px;border-radius:18px;
+    border:1px solid var(--line);background:var(--panel);
+  }
+  .section h2{margin:0 0 4px;font-size:15.5px;letter-spacing:.3px}
+  .section .sub{margin:0 0 14px;font-size:12px;color:#7c89a8}
+
+  .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .gallery img{
+    width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:12px;border:1px solid var(--line);
+    cursor:zoom-in;display:block;transition:.2s;
+  }
+  .gallery img:hover{transform:translateY(-2px);border-color:rgba(124,92,255,.5)}
+
+  .video-btn{
+    display:inline-flex;align-items:center;gap:8px;text-decoration:none;
+    padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;color:#ffd7e2;
+    background:rgba(255,93,122,.14);border:1px solid rgba(255,93,122,.35);
+  }
+  .video-btn:hover{background:rgba(255,93,122,.22)}
+
+  .hint{display:flex;gap:10px;align-items:flex-start;font-size:12.5px;color:#8b98b7;margin:16px 0 12px;line-height:1.7}
   .hint .i{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid rgba(34,211,238,.5);color:#7fe6f5;font-size:10px;display:grid;place-items:center;margin-top:2px}
 
   .entries{display:flex;flex-direction:column;gap:12px}
   .entry{
     display:flex;align-items:center;gap:16px;padding:16px 18px;border-radius:16px;
-    border:1px solid var(--line);background:var(--panel);transition:.2s;
+    border:1px solid var(--line);background:var(--panel);transition:.2s;cursor:pointer;
   }
   .entry:hover{border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.06)}
-  .entry{cursor:pointer}
   .entry.selected{border-color:rgba(34,211,238,.6);background:rgba(34,211,238,.1);box-shadow:inset 0 0 0 1px rgba(34,211,238,.25)}
   .entry .idx{
     flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
@@ -71,20 +95,78 @@
     box-shadow:0 10px 24px rgba(34,211,238,.25);transition:.18s;
   }
   .start:hover{transform:translateY(-1px);box-shadow:0 14px 30px rgba(34,211,238,.35)}
-  .start:disabled{opacity:.5;cursor:not-allowed;transform:none}
+
+  /* 评分 */
+  .rate-box{display:flex;flex-wrap:wrap;align-items:center;gap:16px}
+  .avg{display:flex;align-items:baseline;gap:8px}
+  .avg b{font-size:32px;line-height:1;color:#ffcc66;font-weight:700}
+  .avg span{font-size:12px;color:#8b98b7}
+  .stars{display:flex;gap:4px}
+  .stars button{
+    background:none;border:0;padding:0;font-size:26px;line-height:1;cursor:pointer;
+    color:rgba(255,255,255,.18);transition:.15s;
+  }
+  .stars button:hover{transform:scale(1.08)}
+  .stars button.on{color:#ffcc66}
+  .rate-tip{font-size:12px;color:#7c89a8}
+
+  /* 评论 */
+  .comment-form{display:flex;flex-direction:column;gap:10px;margin-bottom:18px}
+  .comment-form textarea{
+    width:100%;min-height:76px;resize:vertical;padding:13px 14px;border-radius:12px;
+    background:rgba(0,0,0,.25);border:1px solid var(--line);color:var(--text);
+    font-size:13.5px;font-family:inherit;line-height:1.7;outline:none;
+  }
+  .comment-form textarea:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
+  .comment-form .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .comment-form .cnt{font-size:11.5px;color:#7c89a8}
+  .btn-send{
+    padding:10px 20px;border-radius:10px;border:0;cursor:pointer;font-size:13px;font-weight:700;color:#fff;
+    background:linear-gradient(135deg,#7c5cff,#5b8cff);box-shadow:0 10px 22px rgba(124,92,255,.32);
+  }
+  .btn-send:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
+  .login-tip{
+    font-size:12.5px;color:#a9b4cf;padding:14px 16px;border-radius:12px;
+    border:1px dashed var(--line);background:rgba(255,255,255,.02);margin-bottom:16px;
+  }
+  .login-tip a{color:#a898ff;text-decoration:none}
+  .comment{display:flex;gap:12px;padding:14px 0;border-top:1px solid rgba(255,255,255,.06)}
+  .comment:first-of-type{border-top:0}
+  .avatar{
+    flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;
+    font-size:13px;font-weight:700;color:#0b1020;
+    background:linear-gradient(135deg,#a898ff,#7fe6f5);
+  }
+  .comment .body{min-width:0;flex:1}
+  .comment .who{display:flex;align-items:center;gap:10px;font-size:12.5px;color:#cfd7ea;font-weight:600}
+  .comment .who time{font-weight:400;font-size:11px;color:#6f7c99}
+  .comment .who button{
+    margin-left:auto;background:none;border:0;color:#7c89a8;font-size:11.5px;cursor:pointer;padding:2px 4px;
+  }
+  .comment .who button:hover{color:#ff8fa5}
+  .comment p{margin:6px 0 0;font-size:13.5px;line-height:1.75;color:#c7d0e6;white-space:pre-wrap;word-break:break-word}
+  .no-comment{font-size:12.5px;color:#6f7c99;padding:8px 0 4px}
+
+  .lightbox{
+    position:fixed;inset:0;background:rgba(4,6,12,.92);display:none;place-items:center;padding:24px;z-index:50;cursor:zoom-out;
+  }
+  .lightbox.on{display:grid}
+  .lightbox img{max-width:100%;max-height:100%;border-radius:12px}
 
   .state{padding:60px 24px;text-align:center;border-radius:18px;border:1px dashed var(--line);background:rgba(255,255,255,.02);color:var(--muted)}
   .state h2{margin:12px 0 8px;color:#dfe6f8;font-size:18px}
   .foot{margin-top:28px;text-align:center;font-size:11.5px;color:#5d6883;line-height:1.8}
 
   @media (max-width:560px){
-    body{padding:28px 14px 56px}
+    body{padding:26px 14px 56px}
     .game-head{padding:22px 20px}
-    .game-head h1{font-size:23px}
+    .game-head h1{font-size:22px}
+    .section{padding:16px}
     .entry{padding:14px;gap:12px}
     .entry .idx{width:32px;height:32px;border-radius:10px;font-size:12px}
     .entry .name b{font-size:14px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-    .start{padding:10px 14px;font-size:12.5px}
+    .start{padding:10px 13px;font-size:12.5px}
+    .avg b{font-size:26px}
   }
 </style>
 </head>
@@ -96,17 +178,24 @@
   </div>
 
   <div id="content">
-    <div class="state"><div>⏳</div><h2>正在加载游戏入口…</h2></div>
+    <div class="state"><div>⏳</div><h2>正在加载游戏…</h2></div>
   </div>
 
   <div class="foot">入口标题取自对应网站，仅用于标识来源；本页不展示完整链接。</div>
 </div>
+<div class="lightbox" id="lightbox"><img alt="截图预览" id="lightboxImg" /></div>
 
 <script>
 (function () {
   'use strict';
   const root = document.getElementById('content');
   const id = new URLSearchParams(location.search).get('id');
+  const lightbox = document.getElementById('lightbox');
+  const lightboxImg = document.getElementById('lightboxImg');
+  let me = null;
+  let game = null;
+
+  lightbox.addEventListener('click', () => lightbox.classList.remove('on'));
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -119,22 +208,92 @@
       '<h2>' + esc(title) + '</h2>' + (text ? '<div>' + esc(text) + '</div>' : '') + '</div>';
   }
 
+  async function api(path, options) {
+    const res = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, options || {}));
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.message || '请求失败');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function timeText(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
   async function load() {
     if (!id) return stateBlock('🔍', '缺少游戏信息', '请从 GameHub 的游戏卡片点击「开始游戏」进入。');
     try {
-      const res = await fetch('/api/games/' + encodeURIComponent(id));
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.message || '加载失败');
-      render(data.game);
+      try { const mine = await api('/api/me'); me = mine.user; } catch (e) { me = null; }
+      const data = await api('/api/games/' + encodeURIComponent(id));
+      game = data.game;
+      render();
     } catch (err) {
       stateBlock('⚠️', '游戏不存在或已下架', err.message);
     }
   }
 
-  function render(game) {
-    document.title = game.title + ' · 开始游戏';
+  function ratingSection() {
+    const r = game.rating || { avg: 0, count: 0, mine: 0 };
+    let stars = '';
+    for (let i = 1; i <= 5; i++) {
+      stars += '<button type="button" data-score="' + i + '" class="' + (i <= Math.round(r.mine) ? 'on' : '') + '" aria-label="' + i + ' 星">★</button>';
+    }
+    return '<div class="section">' +
+      '<h2>游戏评分</h2>' +
+      '<p class="sub">每人一票，可随时修改自己的评分。</p>' +
+      '<div class="rate-box">' +
+        '<div class="avg"><b>' + (r.count ? r.avg.toFixed(1) : '—') + '</b><span>' + (r.count ? r.count + ' 人评分' : '暂无评分') + '</span></div>' +
+        (me
+          ? '<div class="stars" id="rateStars">' + stars + '</div>' +
+            '<div class="rate-tip" id="rateTip">' + (r.mine ? '我的评分：' + r.mine + ' 星' : '点击星星评分') + '</div>'
+          : '<div class="rate-tip"><a href="/" style="color:#a898ff;text-decoration:none">登录</a> 后可以评分</div>') +
+      '</div>' +
+    '</div>';
+  }
 
-    const rows = game.urls.map((u, i) => (
+  function commentSection() {
+    const list = game.comments || [];
+    const items = list.length
+      ? list.map((c) =>
+          '<div class="comment">' +
+            '<div class="avatar">' + esc((c.username || '?').slice(0, 1).toUpperCase()) + '</div>' +
+            '<div class="body">' +
+              '<div class="who">' + esc(c.username) + '<time>' + timeText(c.createdAt) + '</time>' +
+                (c.canDelete ? '<button type="button" data-del="' + esc(c.id) + '">删除</button>' : '') +
+              '</div>' +
+              '<p>' + esc(c.content) + '</p>' +
+            '</div>' +
+          '</div>'
+        ).join('')
+      : '<div class="no-comment">还没有评论，来说两句吧。</div>';
+
+    const form = me
+      ? '<div class="comment-form">' +
+          '<textarea id="commentInput" maxlength="300" placeholder="说说你的游戏体验…（最多 300 字）"></textarea>' +
+          '<div class="row"><span class="cnt" id="commentCount">0/300</span>' +
+          '<button class="btn-send" id="sendComment" type="button">发表评论</button></div>' +
+        '</div>'
+      : '<div class="login-tip">登录后才能发表评论 · <a href="/">去登录</a></div>';
+
+    return '<div class="section">' +
+      '<h2>玩家评论（' + list.length + '）</h2>' +
+      '<p class="sub">聊聊玩法、画面和体验，友善交流。</p>' +
+      form +
+      '<div id="commentList">' + items + '</div>' +
+    '</div>';
+  }
+
+  function render() {
+    document.title = game.title + ' · GameHub';
+
+    const entries = (game.urls || []).map((u, i) =>
       '<div class="entry">' +
         '<div class="idx">' + String(i + 1).padStart(2, '0') + '</div>' +
         '<div class="name">' +
@@ -143,18 +302,46 @@
         '</div>' +
         '<button class="start" type="button" data-url="' + esc(u.url) + '">开始游戏 ▶</button>' +
       '</div>'
-    )).join('');
+    ).join('');
+
+    const shots = game.screenshots || [];
+    const gallery = shots.length
+      ? '<div class="section"><h2>游戏截图</h2><p class="sub">点击可放大查看。</p><div class="gallery">' +
+        shots.map((s) => '<img src="' + esc(s) + '" alt="' + esc(game.title) + ' 截图" loading="lazy" data-src="' + esc(s) + '" />').join('') +
+        '</div></div>'
+      : '';
+
+    const video = game.videoUrl
+      ? '<div class="section"><h2>游戏视频</h2><p class="sub">由发布者提供的演示 / 宣传视频。</p>' +
+        '<a class="video-btn" href="' + esc(game.videoUrl) + '" target="_blank" rel="noopener">▶ 观看游戏视频</a></div>'
+      : '';
 
     root.innerHTML =
       '<div class="game-head">' +
-        '<div class="kicker">READY TO PLAY</div>' +
+        '<div class="kicker">' + esc(game.category || '其他').toUpperCase() + '</div>' +
         '<h1>' + esc(game.title) + '</h1>' +
-        '<div class="meta">发布者 · ' + esc(game.ownerName) + ' · 共 ' + game.urls.length + ' 个入口</div>' +
+        '<div class="meta">' +
+          '<span class="badge-cat">' + esc(game.category || '其他') + '</span>' +
+          '<span>发布者 · ' + esc(game.ownerName) + '</span>' +
+          '<span>共 ' + (game.urls || []).length + ' 个入口</span>' +
+          '<span>' + timeText(game.createdAt) + '</span>' +
+        '</div>' +
         (game.intro ? '<p class="intro">' + esc(game.intro) + '</p>' : '') +
       '</div>' +
-      '<div class="hint"><span class="i">i</span><span>先选择一个入口，再点右侧「开始游戏」在新标签页里打开；标题为对应网站的页面标题，不展示完整链接。</span></div>' +
-      '<div class="entries">' + rows + '</div>';
+      gallery +
+      video +
+      '<div class="section">' +
+        '<h2>选择入口开始游戏</h2>' +
+        '<div class="hint"><span class="i">i</span><span>先选择一个入口，再点右侧「开始游戏」在新标签页里打开；标题为对应网站的页面标题，不展示完整链接。</span></div>' +
+        '<div class="entries">' + entries + '</div>' +
+      '</div>' +
+      ratingSection() +
+      commentSection();
 
+    bind();
+  }
+
+  function bind() {
     root.querySelectorAll('.entry').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.start')) return;
@@ -168,6 +355,72 @@
         const url = btn.getAttribute('data-url');
         if (!/^https?:\/\//i.test(url || '')) return;
         window.open(url, '_blank', 'noopener');
+      });
+    });
+
+    root.querySelectorAll('.gallery img').forEach((img) => {
+      img.addEventListener('click', () => {
+        lightboxImg.src = img.getAttribute('data-src');
+        lightbox.classList.add('on');
+      });
+    });
+
+    const stars = document.getElementById('rateStars');
+    if (stars) {
+      stars.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const score = Number(btn.dataset.score);
+          stars.querySelectorAll('button').forEach((b) => {
+            b.classList.toggle('on', Number(b.dataset.score) <= score);
+          });
+          try {
+            const res = await api('/api/games/' + game.id + '/rating', { method: 'POST', body: JSON.stringify({ score }) });
+            game.rating = res.rating;
+            const avgEl = root.querySelector('.avg b');
+            const cntEl = root.querySelector('.avg span');
+            if (avgEl) avgEl.textContent = game.rating.count ? game.rating.avg.toFixed(1) : '—';
+            if (cntEl) cntEl.textContent = game.rating.count ? game.rating.count + ' 人评分' : '暂无评分';
+            const tip = document.getElementById('rateTip');
+            if (tip) tip.textContent = '我的评分：' + score + ' 星';
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+    }
+
+    const input = document.getElementById('commentInput');
+    const counter = document.getElementById('commentCount');
+    const sendBtn = document.getElementById('sendComment');
+    if (input && counter) {
+      input.addEventListener('input', () => { counter.textContent = input.value.length + '/300'; });
+    }
+    if (sendBtn) {
+      sendBtn.addEventListener('click', async () => {
+        const content = input.value.trim();
+        if (!content) return alert('请先写点内容');
+        sendBtn.disabled = true;
+        sendBtn.textContent = '提交中…';
+        try {
+          await api('/api/games/' + game.id + '/comments', { method: 'POST', body: JSON.stringify({ content }) });
+          await load();
+        } catch (err) {
+          alert(err.message);
+          sendBtn.disabled = false;
+          sendBtn.textContent = '发表评论';
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('删除这条评论？')) return;
+        try {
+          await api('/api/games/' + game.id + '/comments/' + btn.dataset.del, { method: 'DELETE' });
+          await load();
+        } catch (err) {
+          alert(err.message);
+        }
       });
     });
   }
