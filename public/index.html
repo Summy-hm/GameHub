@@ -264,17 +264,22 @@
   }
   .url-pill:hover{background:rgba(34,211,238,.2);color:#d8fbff}
   .url-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
-  .card-actions{display:flex;gap:10px;align-items:center;padding-top:14px;border-top:1px solid var(--line);margin-top:auto}
+  .card-actions{
+    display:flex;flex-wrap:wrap;gap:10px;align-items:center;
+    padding-top:14px;border-top:1px solid var(--line);margin-top:auto;
+  }
   .entry-line{font-size:12.5px;color:#8b98b7;margin-top:2px}
   .btn-play{
+    flex:0 0 auto;white-space:nowrap;
     display:inline-flex;align-items:center;justify-content:center;gap:6px;
     padding:11px 18px;border-radius:11px;text-decoration:none;font-size:13.5px;font-weight:600;color:#06121a;
     background:linear-gradient(135deg,#5eead4,#22d3ee 70%);
     box-shadow:0 10px 24px rgba(34,211,238,.22);transition:.18s;
   }
   .btn-play:hover{transform:translateY(-1px);box-shadow:0 14px 28px rgba(34,211,238,.32)}
-  .card-actions .btn-mini,.card-actions .btn-danger{margin-left:auto}
+  .card-actions .btn-mini{margin-left:auto}
   .card-actions .btn-mini + .btn-danger{margin-left:0}
+  .card-actions .btn-mini,.card-actions .btn-danger{flex:0 0 auto;white-space:nowrap}
   .card-date{font-size:11.5px;color:#6f7c99}
 
   /* 空状态 */
@@ -371,6 +376,10 @@
     .metric{flex:1;min-width:0}
     .grid{grid-template-columns:1fr;gap:16px}
     .card{padding:20px}
+    .card-actions{gap:8px}
+    .card-actions .btn-play{width:100%}
+    .card-actions .btn-mini{margin-left:0;flex:1 1 0}
+    .card-actions .btn-danger{flex:1 1 0}
     .form-card{padding:20px 16px;border-radius:18px}
     .form-actions{flex-direction:column-reverse}
     .form-actions .btn{width:100%;padding:13px}
