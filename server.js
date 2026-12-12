@@ -28,13 +28,16 @@ const LINK_RECHECK_MS = 12 * 3600e3; // 单个入口链接的复检间隔
 const PRIOR_SCORE = 4.0;           // 贝叶斯先验分
 const PRIOR_WEIGHT = 5;            // 先验票数
 const BAD_WORDS = ['赌博', '博彩', '色情', '代充', '洗钱', '毒品', '私彩'];
+const CODE_PERIOD = 3 * 864e5;     // 每 3 天发一个兑换码
+const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
+const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
 let db = { users: [], games: [], reports: [] };
 
 function normalizeUser(u) {
   return Object.assign(
-    { role: 'user', followers: [], following: [], notifications: [], createdAt: new Date().toISOString() },
+    { role: 'user', followers: [], following: [], notifications: [], redeemCodes: [], nextCodeAt: 0, createdAt: new Date().toISOString() },
     u
   );
 }
@@ -280,6 +283,58 @@ function hit(key, limit, windowMs) {
   return b.n <= limit;
 }
 const clientIP = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+/* ==================== 兑换码 ==================== */
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+/* 生成一串 base64 片段：取随机字节做 base64，再去掉 +/= 后截断 */
+function makeCode(user) {
+  for (;;) {
+    const raw = crypto.randomBytes(18).toString('base64');
+    let code = '';
+    for (const ch of raw) {
+      if (B64_ALPHABET.includes(ch)) code += ch;
+      if (code.length >= CODE_LEN) break;
+    }
+    if (code.length < CODE_LEN) continue;
+    const taken = (user.redeemCodes || []).some((c) => c.code === code) ||
+      db.users.some((u) => u.id !== user.id && (u.redeemCodes || []).some((c) => c.code === code));
+    if (!taken) return code;
+  }
+}
+
+/* 补齐兑换码：首次进入发一个，之后每 3 天一个 */
+function ensureCodes(user) {
+  if (!Array.isArray(user.redeemCodes)) user.redeemCodes = [];
+  let changed = false;
+  if (!user.nextCodeAt) {
+    user.redeemCodes.push({ code: makeCode(user), at: now(), usedAt: 0, gameId: '', gameTitle: '' });
+    user.nextCodeAt = now() + CODE_PERIOD;
+    changed = true;
+  } else {
+    let pending = user.redeemCodes.filter((c) => !c.usedAt).length;
+    while (now() >= user.nextCodeAt && pending < MAX_PENDING_CODES) {
+      user.redeemCodes.push({ code: makeCode(user), at: now(), usedAt: 0, gameId: '', gameTitle: '' });
+      user.nextCodeAt += CODE_PERIOD;
+      pending += 1;
+      changed = true;
+    }
+    if (now() >= user.nextCodeAt) {
+      user.nextCodeAt = now() + CODE_PERIOD;   // 囤满后不再累积
+      changed = true;
+    }
+  }
+  if (user.redeemCodes.length > 60) user.redeemCodes = user.redeemCodes.slice(-60);
+  if (changed) saveDB();
+  return changed;
+}
+
+/* 当前全站最火的作品（按热度分） */
+function hottestGame() {
+  const pool = visibleGames({});
+  if (!pool.length) return null;
+  return pool.slice().sort((a, b) => hotScore(b) - hotScore(a))[0];
+}
 
 /* ==================== 站内通知 ==================== */
 function notify(userId, text, link) {
@@ -627,6 +682,7 @@ async function handleApi(req, res, pathname) {
       id: uid(), username, salt, hash, createdAt: nowISO(),
       role: db.users.length === 0 ? 'admin' : 'user'
     });
+    ensureCodes(user);
     db.users.push(user);
     saveDB();
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
@@ -655,12 +711,59 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/me' && method === 'GET') {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    ensureCodes(user);
     const unread = (user.notifications || []).filter((n) => !n.read).length;
     return sendJSON(res, 200, {
       ok: true,
       user: Object.assign(publicUser(user), { role: user.role }),
       gameCount: db.games.filter((g) => g.ownerId === user.id).length,
       unread
+    });
+  }
+
+  /* 我的兑换码 */
+  if (pathname === '/api/me/codes' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    ensureCodes(user);
+    const list = (user.redeemCodes || []).slice().sort((a, b) => b.at - a.at);
+    const pending = list.filter((c) => !c.usedAt);
+    return sendJSON(res, 200, {
+      ok: true,
+      codes: pending.map((c) => ({ code: c.code, at: c.at, usedAt: 0 })),
+      history: list.filter((c) => c.usedAt).slice(0, 20).map((c) => ({ code: c.code, usedAt: c.usedAt, gameId: c.gameId, gameTitle: c.gameTitle })),
+      pending: pending.length,
+      nextAt: user.nextCodeAt,
+      intervalDays: 3
+    });
+  }
+
+  if (pathname === '/api/me/codes/redeem' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    if (!hit('redeem:' + user.id, 12, 60e3)) return sendJSON(res, 429, { ok: false, message: '兑换太频繁，歇一分钟再试' });
+    ensureCodes(user);
+    const body = await readBody(req);
+    const code = String(body.code || '').trim().replace(/\s+/g, '');
+    if (!code) return sendJSON(res, 400, { ok: false, message: '请输入兑换码' });
+    const item = (user.redeemCodes || []).find((c) => c.code.toLowerCase() === code.toLowerCase());
+    if (!item) return sendJSON(res, 404, { ok: false, message: '这串兑换码不存在，或者不属于这个账号' });
+    if (item.usedAt) return sendJSON(res, 409, { ok: false, message: '这个兑换码已经用过了' });
+    const hot = hottestGame();
+    if (!hot) return sendJSON(res, 409, { ok: false, message: '站里还没有作品，等有人发布后再来兑换' });
+    item.usedAt = now();
+    item.gameId = hot.id;
+    item.gameTitle = hot.title;
+    hot.favorites = hot.favorites || [];
+    const already = hot.favorites.includes(user.id);
+    if (!already) hot.favorites.push(user.id);
+    notify(user.id, '兑换成功：' + hot.title + '（当前全站最火）', '/play.html?id=' + hot.id);
+    saveDB();
+    return sendJSON(res, 200, {
+      ok: true,
+      game: cardGame(hot, user),
+      favorited: true,
+      message: '兑换成功，已把当前最火的作品放进你的收藏'
     });
   }
 

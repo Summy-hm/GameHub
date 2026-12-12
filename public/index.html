@@ -192,6 +192,23 @@
     border:1px solid transparent}
   .tabs-bar a.active{color:#fff;background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4)}
 
+  .redeem{padding:18px;border-radius:var(--radius);background:linear-gradient(135deg,rgba(124,92,255,.13),rgba(34,211,238,.07));
+    border:1px solid rgba(124,92,255,.28);margin-bottom:18px}
+  .redeem-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .redeem-head h3{margin:0;font-size:15px}
+  .redeem-head span{font-size:12px;color:#a9b4d0}
+  .code-chip{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;
+    background:rgba(0,0,0,.32);border:1px dashed rgba(124,92,255,.5);font-family:ui-monospace,Menlo,Consolas,monospace;
+    font-size:14px;letter-spacing:1px;margin:0 8px 8px 0;cursor:pointer}
+  .code-chip:hover{border-color:var(--cyan)}
+  .code-chip em{font-style:normal;font-size:11px;color:#8b98b7;font-family:inherit;letter-spacing:0}
+  .redeem-form{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+  .redeem-form input{flex:1;min-width:180px;padding:11px 13px;border-radius:11px;background:rgba(0,0,0,.3);
+    border:1px solid var(--line-strong);color:var(--text);font-size:13px;letter-spacing:1px;outline:none}
+  .redeem-form input:focus{border-color:rgba(124,92,255,.6)}
+  .redeem .hint{font-size:11.5px;color:#7c89a8;margin:10px 0 0;line-height:1.7}
+  .redeem .result{margin-top:12px}
+
   table.data{width:100%;border-collapse:collapse;font-size:12.5px}
   table.data th,table.data td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
   table.data th{color:#8b98b7;font-weight:600;font-size:11.5px}
@@ -739,6 +756,83 @@
     }
   }
 
+  /* ---------- 我的 · 兑换码 ---------- */
+  function leftText(ms) {
+    if (ms <= 0) return '已可领取';
+    const d = Math.floor(ms / 864e5);
+    const h = Math.floor((ms % 864e5) / 3600e3);
+    const m = Math.floor((ms % 3600e3) / 60e3);
+    if (d > 0) return d + ' 天 ' + h + ' 小时后';
+    if (h > 0) return h + ' 小时 ' + m + ' 分后';
+    return Math.max(1, m) + ' 分后';
+  }
+
+  async function refreshCodes() {
+    const list = $('codeList');
+    const next = $('codeNext');
+    if (!list) return null;
+    try {
+      const d = await api('/api/me/codes');
+      if (!d.codes.length) {
+        list.innerHTML = '<p class="hint" style="margin:0 0 8px">暂时没有未使用的兑换码，等下一次发放。</p>';
+      } else {
+        list.innerHTML = d.codes.map((c) =>
+          '<span class="code-chip" data-code="' + esc(c.code) + '" title="点击复制">' +
+          '<b>' + esc(c.code) + '</b><em>点击复制</em></span>').join('');
+        list.querySelectorAll('.code-chip').forEach((chip) => {
+          chip.addEventListener('click', async () => {
+            const code = chip.getAttribute('data-code');
+            const tag = chip.querySelector('em');
+            try {
+              await navigator.clipboard.writeText(code);
+              tag.textContent = '已复制';
+            } catch (e) {
+              const input = $('codeInput');
+              if (input) { input.value = code; input.focus(); }
+              tag.textContent = '已填入';
+            }
+            setTimeout(() => { tag.textContent = '点击复制'; }, 1400);
+          });
+        });
+      }
+      if (next) next.textContent = d.nextAt
+        ? '下一个：' + leftText(d.nextAt - Date.now()) + '（每 ' + d.intervalDays + ' 天一个）'
+        : '';
+      return d;
+    } catch (err) {
+      if (next) next.textContent = '兑换码加载失败';
+      return null;
+    }
+  }
+
+  function bindRedeem() {
+    const input = $('codeInput');
+    const btn = $('codeBtn');
+    const out = $('codeResult');
+    if (!btn) return;
+    refreshCodes();
+    const run = async () => {
+      const code = (input.value || '').trim();
+      if (!code) { input.focus(); return; }
+      btn.disabled = true;
+      btn.textContent = '兑换中…';
+      try {
+        const res = await api('/api/me/codes/redeem', { method: 'POST', body: { code } });
+        input.value = '';
+        out.innerHTML = '<div class="hint" style="color:#3ddc97;margin-bottom:8px">' + esc(res.message || '兑换成功') + '</div>' +
+          '<div class="hscroll">' + card(res.game) + '</div>';
+        refreshCodes();
+      } catch (err) {
+        out.innerHTML = '<div class="hint" style="color:#ff8fa4">' + esc(err.message) + '</div>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '兑换最火作品';
+      }
+    };
+    btn.addEventListener('click', run);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
+  }
+
   /* ---------- 我的 ---------- */
   async function renderMe(tab) {
     page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
@@ -757,6 +851,16 @@
             '<div class="stat" id="statFan"><b>—</b><span>关注者</span></div>' +
           '</div>' +
         '</div>' +
+        '<div class="redeem">' +
+          '<div class="redeem-head"><h3>兑换码</h3><span id="codeNext">加载中…</span></div>' +
+          '<div id="codeList"></div>' +
+          '<div class="redeem-form">' +
+            '<input id="codeInput" type="text" placeholder="输入兑换码，例如 aB3dE9fG2h" autocomplete="off" spellcheck="false" />' +
+            '<button class="btn btn-primary" id="codeBtn" type="button">兑换最火作品</button>' +
+          '</div>' +
+          '<p class="hint">每个账号每 3 天自动收到一个兑换码，登录即送一个；兑换可得当前全站最火的作品，并自动加入收藏。</p>' +
+          '<div class="result" id="codeResult"></div>' +
+        '</div>' +
         '<div class="tabs-bar">' +
           '<a href="#/me?tab=games" class="' + (tab === 'games' ? 'active' : '') + '">我的作品</a>' +
           '<a href="#/me?tab=favs" class="' + (tab === 'favs' ? 'active' : '') + '">我的收藏</a>' +
@@ -766,6 +870,7 @@
         '<div id="meBox"></div>';
       page.innerHTML = base;
 
+      bindRedeem();
       const box = $('meBox');
       if (tab === 'favs') {
         const data = await api('/api/games?favorites=1&pageSize=48');
