@@ -18,7 +18,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
-const CATEGORIES = ['动作', '射击', '角色扮演', '策略', '休闲', '冒险', '模拟', '竞速', '解谜', '体育', '其他'];
+const CATEGORIES = ['动作', '射击', '角色扮演', '策略', '增量游戏', '休闲', '冒险', '模拟', '竞速', '解谜', '体育', '其他'];
 const STATUSES = ['正式版', '试玩版', '开发中', '已停更'];
 const MAX_SCREENSHOTS = 6;
 const MAX_TAGS = 6;
