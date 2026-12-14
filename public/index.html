@@ -229,9 +229,28 @@
   .f-row textarea{min-height:110px;resize:vertical;line-height:1.7}
   .f-row input:focus,.f-row textarea:focus,.f-row select:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
   .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  .url-row{display:flex;gap:8px;margin-bottom:9px;align-items:center}
-  .url-row .label-input{flex:0 0 110px}
-  .url-row .url-input{flex:1}
+  .url-row{padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:rgba(255,255,255,.02)}
+  .url-line{display:flex;gap:8px;align-items:center}
+  .url-row .label-input{flex:0 0 108px}
+  .url-row .url-input{flex:1;min-width:0}
+  .url-acts{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center}
+  .url-acts .mini{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:9px;cursor:pointer;
+    font-size:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#b9c4e0}
+  .url-acts .mini:hover{background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4);color:#d8d1ff}
+  .url-acts .mini.danger:hover{background:rgba(255,93,122,.16);color:#ffb3c1;border-color:rgba(255,93,122,.4)}
+  .url-acts .file-name{font-size:11.5px;color:#7c89a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
+  .pv-mask{position:fixed;inset:0;background:rgba(4,7,14,.82);backdrop-filter:blur(6px);z-index:999;display:none;
+    align-items:center;justify-content:center;padding:16px}
+  .pv-mask.on{display:flex}
+  .pv-box{width:min(960px,100%);height:min(82vh,760px);background:#0a0f1c;border:1px solid var(--line-strong);
+    border-radius:16px;display:flex;flex-direction:column;overflow:hidden}
+  .pv-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:13px}
+  .pv-head b{font-weight:600}
+  .pv-head .pv-url{flex:1;min-width:0;font-size:11.5px;color:#7c89a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pv-head button{padding:6px 10px;border-radius:8px;font-size:12px;cursor:pointer;background:rgba(255,255,255,.06);
+    border:1px solid var(--line-strong);color:#dfe6ff}
+  .pv-box iframe{flex:1;width:100%;border:0;background:#fff}
+  .pv-tip{padding:14px;font-size:12.5px;color:#9aa6c2;text-align:center}
   .icon-btn{flex:none;width:40px;height:40px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.05);
     color:#9aa6c2;cursor:pointer;font-size:15px}
   .icon-btn:hover{background:rgba(255,93,122,.16);color:#ffb3c1}
@@ -384,6 +403,44 @@
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
   let toastTimer = null;
+  /* ---------- 入口预览 ---------- */
+  function closePreview() {
+    const mask = document.getElementById('pvMask');
+    if (!mask) return;
+    mask.classList.remove('on');
+    const f = mask.querySelector('#pvFrame');
+    if (f) f.src = 'about:blank';
+  }
+
+  function openPreview(url) {
+    if (!/^https?:\/\//i.test(String(url || ''))) return toast('先填写网址，或上传一个文件', 'err');
+    let mask = document.getElementById('pvMask');
+    if (!mask) {
+      mask = document.createElement('div');
+      mask.id = 'pvMask';
+      mask.className = 'pv-mask';
+      mask.innerHTML =
+        '<div class="pv-box">' +
+          '<div class="pv-head"><b>预览</b><span class="pv-url"></span>' +
+            '<button type="button" data-open>新窗口打开</button>' +
+            '<button type="button" data-close>关闭</button></div>' +
+          '<iframe id="pvFrame" referrerpolicy="no-referrer"></iframe>' +
+          '<div class="pv-tip">这里空白通常是对方网站禁止被嵌入，点「新窗口打开」即可。</div>' +
+        '</div>';
+      document.body.appendChild(mask);
+      mask.addEventListener('click', (e) => {
+        if (e.target === mask || e.target.hasAttribute('data-close')) return closePreview();
+        if (e.target.hasAttribute('data-open')) window.open(mask.dataset.url, '_blank', 'noopener');
+      });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+    }
+    mask.dataset.url = url;
+    mask.querySelector('.pv-url').textContent = url;
+    mask.querySelector('#pvFrame').src = url;
+    mask.classList.add('on');
+  }
+
+
   function toast(msg, type) {
     const el = $('toast');
     el.textContent = msg;
@@ -1062,19 +1119,32 @@
           '<div class="f-row"><label for="gVideo"><span>视频链接</span><span class="counter">选填</span></label>' +
             '<input id="gVideo" type="url" placeholder="https://… 演示或宣传视频" value="' + esc(g.videoUrl || '') + '" /></div>' +
           '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">最多 8 个，可分别命名</span></label>' +
-            '<div id="urlRows">' + urls.map((u) =>
-              '<div class="url-row" data-url-row>' +
-                '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="入口名称" value="' + esc(u.label) + '" />' +
-                '<input class="url-input" type="url" data-role="url" placeholder="https://example.com/game" value="' + esc(u.url) + '" />' +
-                '<button class="icon-btn" data-remove type="button" title="删除">✕</button>' +
-              '</div>').join('') + '</div>' +
-            '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button></div>' +
+            '<div id="urlRows">' + urls.map((u) => urlRowHTML(u)).join('') + '</div>' +
+            '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button>' +
+            '<p class="counter" style="margin:8px 0 0">可以手动填网址，也可以点「上传文件」把 HTML / 图片 / 音频等文件传到服务器，用它的直链当入口，所有人打开都是同一个文件。填好后点「预览」先看一眼。</p>' +
+            '<input id="entryFile" type="file" hidden accept=".html,.htm,.js,.css,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.txt,.md,.mp3,.ogg,.wav,.mp4,.webm,.glb,.gltf,.wasm,.zip,.ico" /></div>' +
           '<div class="form-actions">' +
             '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
             '<button class="btn btn-primary" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
           '</div>' +
         '</form>' +
       '</div>';
+
+    function urlRowHTML(u) {
+      const url = (u && u.url) || '';
+      return '<div class="url-row" data-url-row>' +
+        '<div class="url-line">' +
+          '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="入口名称" value="' + esc((u && u.label) || '') + '" />' +
+          '<input class="url-input" type="url" data-role="url" placeholder="https://… 或上传文件" value="' + esc(url) + '" />' +
+        '</div>' +
+        '<div class="url-acts">' +
+          '<span class="file-name" data-file-name>' + (/\/p\//.test(url) ? '服务器上的文件' : '') + '</span>' +
+          '<button class="mini" data-pick type="button">📁 上传文件</button>' +
+          '<button class="mini" data-preview type="button">👁 预览</button>' +
+          '<button class="mini danger" data-remove type="button">删除</button>' +
+        '</div>' +
+      '</div>';
+    }
 
     const titleEl = $('gTitle');
     const introEl = $('gIntro');
@@ -1126,11 +1196,55 @@
       const row = document.createElement('div');
       row.className = 'url-row';
       row.setAttribute('data-url-row', '');
-      row.innerHTML = '<input class="label-input" type="text" data-role="label" maxlength="20" placeholder="入口名称" />' +
-        '<input class="url-input" type="url" data-role="url" placeholder="https://example.com/game" />' +
-        '<button class="icon-btn" data-remove type="button" title="删除">✕</button>';
-      $('urlRows').appendChild(row);
+      row.innerHTML = urlRowHTML({ label: '', url: '' });
+      $('urlRows').appendChild(row.firstElementChild);
       bindRemove();
+
+    /* 上传文件当入口 + 预览 */
+    const entryInput = $('entryFile');
+    let pickRow = null;
+    $('urlRows').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-url-row]');
+      if (!row) return;
+      if (e.target.closest('[data-pick]')) {
+        pickRow = row;
+        entryInput.value = '';
+        entryInput.click();
+      } else if (e.target.closest('[data-preview]')) {
+        openPreview(row.querySelector('[data-role="url"]').value.trim());
+      }
+    });
+    entryInput.addEventListener('change', async () => {
+      const file = entryInput.files && entryInput.files[0];
+      if (!file || !pickRow) return;
+      if (file.size > 12 * 1024 * 1024) { toast('文件需小于 12MB', 'err'); entryInput.value = ''; return; }
+      const row = pickRow;
+      const btn = row.querySelector('[data-pick]');
+      const tip = row.querySelector('[data-file-name]');
+      btn.disabled = true;
+      btn.textContent = '上传中…';
+      try {
+        const res = await fetch('/api/upload/game?name=' + encodeURIComponent(file.name), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+          credentials: 'same-origin'
+        });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.message || '上传失败');
+        row.querySelector('[data-role="url"]').value = data.url;
+        const labelEl = row.querySelector('[data-role="label"]');
+        if (!labelEl.value) labelEl.value = file.name.replace(/\.[^.]+$/, '').slice(0, 20);
+        if (tip) tip.textContent = '已上传：' + file.name;
+        toast('上传完成，已填入入口');
+      } catch (err) {
+        toast(err.message || '上传失败', 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '📁 上传文件';
+        entryInput.value = '';
+      }
+    });
     });
     function bindRemove() {
       page.querySelectorAll('[data-remove]').forEach((btn) => {

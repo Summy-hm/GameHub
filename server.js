@@ -15,6 +15,7 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const FILE_DIR = path.join(DATA_DIR, 'files');   // 上传后作为游戏入口的文件
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
@@ -105,6 +106,7 @@ function newestBackup() {
 
 function loadDB() {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(FILE_DIR, { recursive: true });
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   try {
     if (fs.existsSync(DB_FILE)) {
@@ -469,6 +471,37 @@ function saveScreenshot(dataUrl) {
   return { url: '/uploads/' + name };
 }
 
+/* 读取原始二进制请求体 */
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('文件超过大小上限')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+const GAME_FILE_EXT = ['html', 'htm', 'js', 'css', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg',
+  'txt', 'md', 'mp3', 'ogg', 'wav', 'mp4', 'webm', 'glb', 'gltf', 'wasm', 'zip', 'ico'];
+
+function saveGameFile(buf, rawName) {
+  if (!buf.length) return { error: '文件内容为空' };
+  if (buf.length > 12 * 1024 * 1024) return { error: '文件需小于 12MB' };
+  const base = String(rawName || 'game.html').split(/[\\/]/).pop();
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(base);
+  const ext = (m ? m[1] : 'html').toLowerCase();
+  if (!GAME_FILE_EXT.includes(ext)) return { error: '不支持的文件类型：.' + ext };
+  fs.mkdirSync(FILE_DIR, { recursive: true });
+  const name = crypto.randomBytes(8).toString('hex') + '.' + ext;
+  fs.writeFileSync(path.join(FILE_DIR, name), buf);
+  return { name: name, original: base };
+}
+
 function removeScreenshot(url) {
   if (!/^\/uploads\/[a-f0-9]+\.(png|jpg|webp)$/.test(String(url || ''))) return;
   try { fs.unlinkSync(path.join(UPLOAD_DIR, path.basename(url))); } catch (e) {}
@@ -830,6 +863,30 @@ async function handleApi(req, res, pathname) {
     const saved = saveScreenshot(body.data);
     if (saved.error) return sendJSON(res, 400, { ok: false, message: saved.error });
     return sendJSON(res, 200, { ok: true, url: saved.url });
+  }
+
+  /* 上传游戏入口文件（存到服务器，任何人可访问） */
+  if (pathname === '/api/upload/game' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('upgame:' + user.id, 30, 3600e3)) return sendJSON(res, 429, { ok: false, message: '上传过于频繁，稍后再试' });
+    let buf;
+    try {
+      buf = await readRawBody(req, 12 * 1024 * 1024);
+    } catch (err) {
+      return sendJSON(res, 413, { ok: false, message: err.message });
+    }
+    const saved = saveGameFile(buf, qp.get('name'));
+    if (saved.error) return sendJSON(res, 400, { ok: false, message: saved.error });
+    const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    return sendJSON(res, 200, {
+      ok: true,
+      url: proto + '://' + host + '/p/' + saved.name,
+      path: '/p/' + saved.name,
+      name: saved.original,
+      size: buf.length
+    });
   }
 
   /* 首页聚合 */
@@ -1293,6 +1350,14 @@ function serveFile(res, filePath) {
 
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
+  if (rel.startsWith('/p/')) {
+    const name = path.basename(rel);
+    if (!/^[a-f0-9]{16}\.[a-z0-9]{1,8}$/.test(name)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('404 Not Found');
+    }
+    return serveFile(res, path.join(FILE_DIR, name));
+  }
   if (rel.startsWith('/uploads/')) {
     const name = path.basename(rel);
     if (!/^[a-f0-9]+\.(png|jpg|webp)$/.test(name)) {
