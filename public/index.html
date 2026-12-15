@@ -115,6 +115,13 @@
   .hero-stats{display:flex;gap:22px;margin-top:20px;flex-wrap:wrap;font-size:12.5px;color:#8f9cba}
   .hero-stats b{color:#e8eeff;font-size:17px; margin-right:4px}
   .hero-create{margin-top:18px;padding:13px 22px;font-size:14px;border-radius:13px}
+  .presence{font-size:11px;padding:3px 8px;border-radius:9px;border:1px solid var(--line);color:#8b98b7;white-space:nowrap}
+  .presence.on{color:#3ddc97;border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.1)}
+  .presence.off{color:#8b98b7}
+  .hint-banner{margin:0 0 14px;padding:10px 12px;border-radius:11px;font-size:12.5px;line-height:1.7;
+    border:1px solid var(--line);background:rgba(255,255,255,.03);color:#b6c1da}
+  .hint-banner.warn{border-color:rgba(255,204,102,.4);background:rgba(255,204,102,.08);color:#ffd98a}
+  .hint-banner.ok{border-color:rgba(61,220,151,.35);background:rgba(61,220,151,.08);color:#8ff0c2}
 
   /* 板块 */
   .section{margin-bottom:34px}
@@ -240,6 +247,9 @@
   .url-acts .mini:hover{background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4);color:#d8d1ff}
   .url-acts .mini.danger:hover{background:rgba(255,93,122,.16);color:#ffb3c1;border-color:rgba(255,93,122,.4)}
   .url-acts .file-name{font-size:11.5px;color:#7c89a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
+  .presence-list{margin-bottom:14px;font-size:12.5px;color:#9aa6c2}
+  .presence-list summary{cursor:pointer;padding:8px 0;color:#b9c4e0}
+  .presence-list .table-wrap{margin-top:6px}
   .review-item{padding:16px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.03);margin-bottom:14px}
   .review-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
   .review-head b{font-size:15px}
@@ -381,6 +391,7 @@
       <a href="#/admin" data-nav="admin" id="navAdmin" style="display:none">审核</a>
     </nav>
     <div class="top-right">
+      <span class="presence off" id="presenceDot" title="在线状态">离线</span>
       <button class="bell" id="bellBtn" type="button" title="通知">🔔</button>
       <div class="user-chip">
         <div class="avatar" id="navAvatar">U</div>
@@ -406,7 +417,10 @@
     filters: { q: '', category: '全部', tag: '', status: '', sort: 'new', archived: false },
     browseGames: [],
     browsePage: 1,
-    browseTotal: 0
+    browseTotal: 0,
+    online: false,
+    adminsOnline: 0,
+    presenceTimer: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -589,6 +603,62 @@
     state.adminTimer = setInterval(tick, 60000);
   }
 
+  /* ---------- 在线状态：心跳 + 超时自动停止 ---------- */
+  function paintPresence() {
+    const dot = $('presenceDot');
+    if (!dot) return;
+    dot.className = 'presence ' + (state.online ? 'on' : 'off');
+    dot.textContent = state.online ? '在线' : '离线';
+    dot.title = state.online
+      ? '正在上报在线状态（每 60 秒一次）· 管理员在线：' + state.adminsOnline
+      : '心跳已停止，刷新页面可恢复';
+  }
+
+  function stopPresence(message) {
+    if (state.presenceTimer) {
+      clearInterval(state.presenceTimer);
+      state.presenceTimer = null;
+    }
+    state.online = false;
+    paintPresence();
+    if (message) toast(message, 'err');
+  }
+
+  function startPresence() {
+    if (state.presenceTimer || !state.user) return;
+    const beat = async () => {
+      if (!state.user) return;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);   // 8 秒超时
+      try {
+        const r = await fetch('/api/ping', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal
+        });
+        clearTimeout(timer);
+        if (!r.ok) throw new Error('ping failed');
+        const d = await r.json();
+        state.online = true;
+        state.adminsOnline = d.onlineAdmins || 0;
+        paintPresence();
+      } catch (err) {
+        clearTimeout(timer);
+        // 请求超时或失败：自动停止上报（防止后台一直挂请求）
+        stopPresence('在线状态上报超时，已自动停止；刷新页面可恢复');
+      }
+    };
+    beat();
+    state.presenceTimer = setInterval(beat, 60000);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!state.user) return;
+    if (document.hidden) {
+      stopPresence();                        // 页面切到后台就不再上报，视为离线
+    } else if (!state.presenceTimer) {
+      startPresence();
+    }
+  });
+
   function setActiveNav(key) {
     document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
   }
@@ -650,6 +720,9 @@
 
   $('logoutBtn').addEventListener('click', async () => {
     try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
+    stopPresence();
+    state.online = false;
+    paintPresence();
     backToLogin('');
     location.hash = '#/home';
   });
@@ -712,6 +785,7 @@
           '<span><b>' + (s.games || 0) + '</b>在架作品</span>' +
           '<span><b>' + (s.users || 0) + '</b>位作者与玩家</span>' +
           '<span><b>' + (s.ratings || 0) + '</b>条真实评分</span>' +
+          '<span><b>' + (s.onlineUsers || 0) + '</b>人此刻在线</span>' +
         '</div>' +
         '<a class="btn btn-primary hero-create" href="#/new">创造属于你的作品 →</a>' +
       '</section>';
@@ -1023,13 +1097,32 @@
     try {
       const data = await api('/api/admin/pending');
       const items = data.items || [];
+      let presenceHTML = '';
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        const pr = await fetch('/api/presence', { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(timer);
+        const p = await pr.json();
+        state.adminsOnline = p.onlineAdmins || 0;
+        presenceHTML = '<div class="hint-banner ' + (p.onlineAdmins ? 'ok' : 'warn') + '">' +
+          '在线 ' + p.onlineUsers + ' 人 · 管理员在线 ' + p.onlineAdmins + ' 人 · 账号总数 ' + p.totalUsers +
+          (p.onlineAdmins ? '' : ' · 没有管理员在线时，作品会先排队') + '</div>' +
+          '<details class="presence-list"><summary>查看每个账号的在线状态</summary>' +
+            '<div class="table-wrap"><table class="data"><thead><tr><th>账号</th><th>角色</th><th>状态</th><th>最近活动</th></tr></thead><tbody>' +
+            (p.users || []).map((u) => '<tr><td>' + esc(u.username) + '</td><td>' + (u.role === 'admin' ? '管理员' : '用户') + '</td><td>' +
+              (u.online ? '<span style="color:#3ddc97">在线</span>' : '<span style="color:#8b98b7">离线</span>') + '</td><td>' +
+              (u.lastSeenAt ? ago(new Date(u.lastSeenAt).toISOString()) : '从未登录') + '</td></tr>').join('') +
+            '</tbody></table></div></details>';
+      } catch (e) {}
+
       if (!items.length) {
-        page.innerHTML = '<div class="empty"><div class="icon">✅</div><h3>没有待审作品</h3>' +
+        page.innerHTML = presenceHTML + '<div class="empty"><div class="icon">✅</div><h3>没有待审作品</h3>' +
           '<p>有人发布或更新作品时，会自动出现在这里，同时给管理员发一条站内消息。</p>' +
           '<a class="btn btn-primary" href="#/home">回到首页</a></div>';
         return;
       }
-      page.innerHTML =
+      page.innerHTML = presenceHTML +
         '<div class="section-head" style="margin-bottom:14px"><div><h3>待审作品（' + items.length + '）</h3>' +
           '<div class="sub">作者提交的发布与更新都在这里，通过后才会公开</div></div></div>' +
         items.map((it) =>
@@ -1212,6 +1305,7 @@
     page.innerHTML =
       '<div class="page-head"><div><h2>' + (editing ? '编辑作品' : '发布作品') + '</h2>' +
         '<p>' + (editing ? '保存后会记录一次更新，收藏了它的人会收到通知。' : '填写基本信息，几分钟就能上线。支持多个入口、分类、标签与状态。') + '</p></div></div>' +
+      '<div id="adminHint" class="hint-banner">正在检查管理员是否在线…</div>' +
       '<div class="form-card">' +
         '<form id="gameForm" novalidate>' +
           '<div class="f-row"><label for="gTitle"><span>游戏名<span class="req">*</span></span><span class="counter" id="titleCount">0/40</span></label>' +
@@ -1243,6 +1337,30 @@
           '</div>' +
         '</form>' +
       '</div>';
+
+    (async function checkAdminOnline() {
+      const box = $('adminHint');
+      if (!box) return;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const r = await fetch('/api/presence', { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(timer);
+        const d = await r.json();
+        state.adminsOnline = d.onlineAdmins || 0;
+        if (d.onlineAdmins > 0) {
+          box.className = 'hint-banner ok';
+          box.textContent = '管理员在线，提交后通常很快就能审核通过。';
+        } else {
+          box.className = 'hint-banner warn';
+          box.textContent = '当前没有管理员在线，作品会先进入待审队列；管理员一上线就能看到并处理。';
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        box.className = 'hint-banner warn';
+        box.textContent = '暂时查不到管理员在线状态（请求超时），作品会先排队等待审核。';
+      }
+    })();
 
     function urlRowHTML(u) {
       const url = (u && u.url) || '';
@@ -1453,6 +1571,7 @@
     state.user = me.user;
     state.unread = me.unread || 0;
     renderTop();
+    startPresence();
     if (!location.hash || location.hash === '#' || location.hash === '#/') location.hash = '#/home';
     else route();
   }

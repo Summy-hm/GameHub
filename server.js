@@ -38,7 +38,7 @@ let db = { users: [], games: [], reports: [] };
 
 function normalizeUser(u) {
   return Object.assign(
-    { role: 'user', followers: [], following: [], notifications: [], redeemCodes: [], nextCodeAt: 0, createdAt: new Date().toISOString() },
+    { role: 'user', followers: [], following: [], notifications: [], redeemCodes: [], nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString() },
     u
   );
 }
@@ -291,6 +291,33 @@ function hit(key, limit, windowMs) {
   return b.n <= limit;
 }
 const clientIP = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+/* ==================== 在线状态 ==================== */
+const ONLINE_WINDOW = 120e3;   // 2 分钟内有心跳就算在线
+
+function touchPresence(user) {
+  if (!user) return;
+  user.lastSeenAt = now();
+}
+
+function isOnlineUser(u) {
+  return !!(u && u.lastSeenAt && now() - u.lastSeenAt < ONLINE_WINDOW);
+}
+
+function presenceSnapshot() {
+  const users = db.users.map((u) => ({
+    id: u.id, username: u.username, role: u.role || 'user',
+    online: isOnlineUser(u), lastSeenAt: u.lastSeenAt || 0
+  }));
+  const online = users.filter((u) => u.online);
+  return {
+    onlineUsers: online.length,
+    onlineAdmins: online.filter((u) => u.role === 'admin').length,
+    totalUsers: users.length,
+    checkedAt: nowISO(),
+    users: users
+  };
+}
 
 /* ==================== 管理员 / 审核 ==================== */
 function adminUsers() {
@@ -789,6 +816,8 @@ async function handleApi(req, res, pathname) {
     const user = getSessionUser(req);
     if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
     ensureCodes(user);
+    touchPresence(user);
+    saveDB();
     const unread = (user.notifications || []).filter((n) => !n.read).length;
     return sendJSON(res, 200, {
       ok: true,
@@ -891,6 +920,7 @@ async function handleApi(req, res, pathname) {
       ok: true,
       categories: CATEGORIES,
       statuses: STATUSES,
+      adminsOnline: presenceSnapshot().onlineAdmins,
       maxScreenshots: MAX_SCREENSHOTS,
       maxTags: MAX_TAGS,
       maxUrls: MAX_URLS,
@@ -931,6 +961,43 @@ async function handleApi(req, res, pathname) {
       name: saved.original,
       size: buf.length
     });
+  }
+
+  /* 在线心跳：前端每 60 秒 fetch 一次，超时即视为离线 */
+  if (pathname === '/api/ping' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '未登录' });
+    touchPresence(user);
+    saveDB();
+    const p = presenceSnapshot();
+    return sendJSON(res, 200, {
+      ok: true,
+      online: true,
+      onlineUsers: p.onlineUsers,
+      onlineAdmins: p.onlineAdmins,
+      adminOnline: p.onlineAdmins > 0,
+      at: p.checkedAt
+    });
+  }
+
+  /* 在线状态：所有人能看到汇总，管理员能看到名单 */
+  if (pathname === '/api/presence' && method === 'GET') {
+    const user = getSessionUser(req);
+    const p = presenceSnapshot();
+    const payload = {
+      ok: true,
+      onlineUsers: p.onlineUsers,
+      onlineAdmins: p.onlineAdmins,
+      totalUsers: p.totalUsers,
+      adminOnline: p.onlineAdmins > 0,
+      // 「没有人在登录」：管理员是否在线，本质就是有没有管理员持有活动会话
+      anyoneOnline: p.onlineUsers > 0,
+      checkedAt: p.checkedAt
+    };
+    if (user && user.role === 'admin') {
+      payload.users = p.users.sort((a, b) => (b.online - a.online) || (b.lastSeenAt - a.lastSeenAt));
+    }
+    return sendJSON(res, 200, payload);
   }
 
   /* 审核：概览 / 待办列表 / 通过或驳回 */
@@ -1025,7 +1092,10 @@ async function handleApi(req, res, pathname) {
     }
     return sendJSON(res, 200, {
       ok: true,
-      stats: { games: pool.length, users: db.users.length, ratings: db.games.reduce((n, g) => n + (g.ratings || []).length, 0) },
+      stats: Object.assign(
+        { games: pool.length, users: db.users.length, ratings: db.games.reduce((n, g) => n + (g.ratings || []).length, 0) },
+        (({ onlineUsers, onlineAdmins }) => ({ onlineUsers, onlineAdmins }))(presenceSnapshot())
+      ),
       sections: sections.map((s) => Object.assign({}, s, { games: s.games.map((g) => cardGame(g, viewer)) })),
       feed: feed.map((g) => cardGame(g, viewer))
     });
