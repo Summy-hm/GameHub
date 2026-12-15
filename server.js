@@ -493,6 +493,52 @@ async function probeUrl(item) {
   }
 }
 
+/* 管理员不在线时的入口自检：逐个 fetch 一遍，记录状态码与耗时 */
+async function quickCheckGame(game, opts) {
+  const results = [];
+  for (const item of game.urls || []) {
+    const started = Date.now();
+    let ok = false;
+    let status = 0;
+    let error = '';
+    try {
+      const u = new URL(item.url);
+      if (BLOCKED_HOST.test(u.hostname)) throw new Error('内网地址不检测');
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      const res = await fetch(u.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        signal: ctrl.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; GameHubBot/2.0)', Range: 'bytes=0-2048' }
+      });
+      clearTimeout(timer);
+      status = res.status;
+      ok = res.status < 400;
+      if (!ok) error = 'HTTP ' + res.status;
+    } catch (e) {
+      error = e && e.name === 'AbortError' ? '请求超时（6 秒）' : (e.message || '请求失败');
+    }
+    results.push({
+      label: item.label || '链接',
+      url: item.url,
+      ok,
+      status,
+      ms: Date.now() - started,
+      error
+    });
+  }
+  game.linkCheck = {
+    at: now(),
+    adminAbsent: !!(opts && opts.adminAbsent),
+    total: results.length,
+    okCount: results.filter((r) => r.ok).length,
+    results
+  };
+  saveDB();
+  return game.linkCheck;
+}
+
 let checking = false;
 async function runLinkCheck(filterGame) {
   if (checking) return;
@@ -663,6 +709,10 @@ function cardGame(game, viewer) {
     archived: !!game.archived,
     broken: isBroken(game),
     reviewStatus: game.reviewStatus || 'approved',
+    linkCheck: game.linkCheck ? {
+      at: game.linkCheck.at, total: game.linkCheck.total,
+      okCount: game.linkCheck.okCount, adminAbsent: game.linkCheck.adminAbsent
+    } : null,
     reviewNote: game.reviewNote || '',
     pendingChanges: game.pendingChanges || [],
     canManage: !!(viewer && viewer.id === game.ownerId)
@@ -1027,6 +1077,7 @@ async function handleApi(req, res, pathname) {
         isUpdate: (g.revisions || []).length > 0,
         urls: (g.urls || []).map((u) => ({ label: u.label, url: u.url, ok: u.ok })),
         screenshots: (g.screenshots || []).slice(0, 3),
+        linkCheck: g.linkCheck || null,
         createdAt: g.createdAt
       }));
     return sendJSON(res, 200, { ok: true, items, total: items.length });
@@ -1166,10 +1217,17 @@ async function handleApi(req, res, pathname) {
     db.games.push(game);
     if (isAdmin) {
       (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '/play.html?id=' + game.id));
+      saveDB();
     } else {
       notifyAdmins(`待审核：${user.username} 发布了《${v.title}》`, '#/admin');
+      saveDB();
+      if (presenceSnapshot().onlineAdmins === 0) {
+        const target = game;
+        quickCheckGame(target, { adminAbsent: true }).then((res) => {
+          notify(target.ownerId, `管理员不在线，系统已自动检查《${target.title}》的入口：${res.okCount}/${res.total} 可用`, '/play.html?id=' + target.id);
+        }).catch(() => {});
+      }
     }
-    saveDB();
     return sendJSON(res, 200, { ok: true, game: cardGame(game, user), pending: !isAdmin });
   }
 
@@ -1270,10 +1328,31 @@ async function handleApi(req, res, pathname) {
         game.pendingSince = now();
         game.pendingChanges = changed.length ? changed : ['内容更新'];
         notifyAdmins(`待审核：${viewer.username} 更新了《${game.title}》`, '#/admin');
+        saveDB();
+        if (presenceSnapshot().onlineAdmins === 0) {
+          const target = game;
+          quickCheckGame(target, { adminAbsent: true }).then((res) => {
+            notify(target.ownerId, `管理员不在线，系统已自动检查《${target.title}》的入口：${res.okCount}/${res.total} 可用`, '/play.html?id=' + target.id);
+          }).catch(() => {});
+        }
+      } else {
+        saveDB();
       }
-      saveDB();
       return sendJSON(res, 200, { ok: true, game: cardGame(game, viewer), pending: !isAdmin });
     }
+  }
+
+  /* 入口自检（作者或管理员手动触发） */
+  const checkMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/check$/);
+  if (checkMatch && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = db.games.find((g) => g.id === checkMatch[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (game.ownerId !== user.id && user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    if (!hit('check:' + user.id, 20, 60e3)) return sendJSON(res, 429, { ok: false, message: '检查太频繁，歇一分钟' });
+    const result = await quickCheckGame(game, { adminAbsent: presenceSnapshot().onlineAdmins === 0 });
+    return sendJSON(res, 200, { ok: true, linkCheck: result });
   }
 
   /* 评分 */

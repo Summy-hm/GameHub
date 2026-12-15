@@ -330,6 +330,7 @@
           (game.broken ? '<span class="pill warn">入口全部失效</span>' : '') +
           (game.reviewStatus === 'pending' ? '<span class="pill warn">审核中，仅自己和管理员可见</span>' : '') +
           (game.reviewStatus === 'rejected' ? '<span class="pill warn">已驳回：' + esc(game.reviewNote || '') + '</span>' : '') +
+          (game.linkCheck ? '<span class="pill">入口自检 ' + game.linkCheck.okCount + '/' + game.linkCheck.total + ' 可用</span>' : '') +
           (game.archived ? '<span class="pill">已归档</span>' : '') +
         '</div>' +
         '<h1>' + esc(game.title) + '</h1>' +
