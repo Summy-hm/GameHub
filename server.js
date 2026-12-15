@@ -61,6 +61,12 @@ function normalizeGame(g) {
       revisions: [],
       hidden: false,
       archived: false,
+      reviewStatus: 'approved',   // approved / pending / rejected
+      reviewNote: '',
+      reviewedBy: '',
+      reviewedAt: '',
+      pendingSince: 0,
+      pendingChanges: [],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     },
@@ -285,6 +291,40 @@ function hit(key, limit, windowMs) {
   return b.n <= limit;
 }
 const clientIP = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+/* ==================== 管理员 / 审核 ==================== */
+function adminUsers() {
+  return db.users.filter((u) => u.role === 'admin');
+}
+
+function notifyAdmins(text, link) {
+  adminUsers().forEach((a) => notify(a.id, text, link));
+}
+
+/* 内置审核账号 user_1 / myname，启动时自动补齐 */
+function ensureBuiltinAdmin() {
+  const username = 'user_1';
+  const password = 'myname';
+  const exist = db.users.find((u) => u.username.toLowerCase() === username);
+  if (exist) {
+    let changed = false;
+    if (exist.role !== 'admin') { exist.role = 'admin'; changed = true; }
+    if (!verifyPassword(password, exist)) {
+      const { salt, hash } = hashPassword(password);
+      exist.salt = salt;
+      exist.hash = hash;
+      changed = true;
+    }
+    if (changed) saveDB();
+    return;
+  }
+  const { salt, hash } = hashPassword(password);
+  const user = normalizeUser({ id: uid(), username, salt, hash, role: 'admin', createdAt: nowISO() });
+  ensureCodes(user);
+  db.users.push(user);
+  saveDB();
+  console.log('[admin] 已创建内置审核账号 user_1');
+}
 
 /* ==================== 兑换码 ==================== */
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -595,6 +635,9 @@ function cardGame(game, viewer) {
     revisionCount: (game.revisions || []).length,
     archived: !!game.archived,
     broken: isBroken(game),
+    reviewStatus: game.reviewStatus || 'approved',
+    reviewNote: game.reviewNote || '',
+    pendingChanges: game.pendingChanges || [],
     canManage: !!(viewer && viewer.id === game.ownerId)
   };
 }
@@ -627,6 +670,7 @@ function visibleGames(opts) {
   const o = opts || {};
   return db.games.filter((g) => {
     if (g.hidden) return false;
+    if (!o.includePending && (g.reviewStatus === 'pending' || g.reviewStatus === 'rejected')) return false;
     if (g.archived && !o.includeArchived) return false;
     if (isBroken(g) && !o.includeBroken) return false;
     return true;
@@ -889,6 +933,78 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  /* 审核：概览 / 待办列表 / 通过或驳回 */
+  if (pathname === '/api/admin/summary' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user || user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const pending = db.games.filter((g) => g.reviewStatus === 'pending');
+    return sendJSON(res, 200, {
+      ok: true,
+      pending: pending.length,
+      rejected: db.games.filter((g) => g.reviewStatus === 'rejected').length,
+      checkedAt: nowISO()
+    });
+  }
+
+  if (pathname === '/api/admin/pending' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user || user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const items = db.games
+      .filter((g) => g.reviewStatus === 'pending')
+      .sort((a, b) => (b.pendingSince || 0) - (a.pendingSince || 0))
+      .map((g) => ({
+        id: g.id, title: g.title, intro: g.intro, category: g.category, status: g.status,
+        ownerId: g.ownerId, ownerName: g.ownerName,
+        pendingSince: g.pendingSince || 0,
+        pendingChanges: g.pendingChanges || [],
+        isUpdate: (g.revisions || []).length > 0,
+        urls: (g.urls || []).map((u) => ({ label: u.label, url: u.url, ok: u.ok })),
+        screenshots: (g.screenshots || []).slice(0, 3),
+        createdAt: g.createdAt
+      }));
+    return sendJSON(res, 200, { ok: true, items, total: items.length });
+  }
+
+  if (pathname === '/api/admin/review' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user || user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    if (!hit('review:' + user.id, 120, 60e3)) return sendJSON(res, 429, { ok: false, message: '操作过于频繁' });
+    const body = await readBody(req);
+    const game = db.games.find((g) => g.id === String(body.id || ''));
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (game.reviewStatus !== 'pending') return sendJSON(res, 409, { ok: false, message: '这个作品不在待审状态' });
+    const action = String(body.action || '').trim();
+    const note = String(body.note || '').trim().slice(0, 200);
+    if (action !== 'approve' && action !== 'reject') return sendJSON(res, 400, { ok: false, message: '请选择通过或驳回' });
+    if (action === 'reject' && !note) return sendJSON(res, 400, { ok: false, message: '驳回请填写原因，作者会看到' });
+
+    game.reviewedBy = user.username;
+    game.reviewedAt = nowISO();
+    if (action === 'approve') {
+      game.reviewStatus = 'approved';
+      game.reviewNote = note;
+      const changes = (game.pendingChanges || []).slice();
+      game.pendingChanges = [];
+      game.pendingSince = 0;
+      game.archived = false;
+      notify(game.ownerId, `《${game.title}》审核通过，已上线`, '/play.html?id=' + game.id);
+      if (changes.includes('新发布')) {
+        const owner = db.users.find((u) => u.id === game.ownerId);
+        (owner && owner.followers ? owner.followers : []).forEach((fid) =>
+          notify(fid, `${game.ownerName} 发布了新作《${game.title}》`, '/play.html?id=' + game.id));
+      } else {
+        (game.favorites || []).forEach((fid) =>
+          notify(fid, `你收藏的《${game.title}》更新了：${changes.join('、') || '内容更新'}`, '/play.html?id=' + game.id));
+      }
+    } else {
+      game.reviewStatus = 'rejected';
+      game.reviewNote = note;
+      notify(game.ownerId, `《${game.title}》被驳回：${note}`, '#/me');
+    }
+    saveDB();
+    return sendJSON(res, 200, { ok: true, status: game.reviewStatus, game: cardGame(game, user) });
+  }
+
   /* 首页聚合 */
   if (pathname === '/api/discover' && method === 'GET') {
     const viewer = getSessionUser(req);
@@ -965,19 +1081,26 @@ async function handleApi(req, res, pathname) {
     if (parsed.error) return sendJSON(res, 400, { ok: false, message: parsed.error });
     const v = parsed.value;
 
+    const isAdmin = user.role === 'admin';
     const game = normalizeGame({
       id: uid(),
       ownerId: user.id,
       ownerName: user.username,
       title: v.title, intro: v.intro, category: v.category, status: v.status,
       tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
+      reviewStatus: isAdmin ? 'approved' : 'pending',
+      pendingSince: isAdmin ? 0 : now(),
+      pendingChanges: isAdmin ? [] : ['新发布'],
       createdAt: nowISO(), updatedAt: nowISO()
     });
     db.games.push(game);
-    // 通知粉丝
-    (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '#/game/' + game.id));
+    if (isAdmin) {
+      (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '/play.html?id=' + game.id));
+    } else {
+      notifyAdmins(`待审核：${user.username} 发布了《${v.title}》`, '#/admin');
+    }
     saveDB();
-    return sendJSON(res, 200, { ok: true, game: cardGame(game, user) });
+    return sendJSON(res, 200, { ok: true, game: cardGame(game, user), pending: !isAdmin });
   }
 
   /* 单个游戏 */
@@ -988,6 +1111,11 @@ async function handleApi(req, res, pathname) {
     const viewer = getSessionUser(req);
 
     if (method === 'GET') {
+      // 待审 / 驳回的作品只有作者和管理员能看
+      if (game.reviewStatus && game.reviewStatus !== 'approved') {
+        const okViewer = viewer && (viewer.id === game.ownerId || viewer.role === 'admin');
+        if (!okViewer) return sendJSON(res, 404, { ok: false, message: '作品正在审核中' });
+      }
       // 曝光计数（同一访客同一天只算一次；作者编辑时用 noview=1 跳过）
       const key = (parseCookies(req).sid || clientIP(req)) + ':' + game.id + ':' + new Date().toDateString();
       if (qp.get('noview') !== '1' && !viewSeen.has(key)) {
@@ -1059,12 +1187,22 @@ async function handleApi(req, res, pathname) {
         tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
         archived: false, updatedAt: nowISO()
       });
+      const isAdmin = viewer.role === 'admin';
       if (changed.length) {
         game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed }]).slice(-20);
-        (game.favorites || []).forEach((fid) => notify(fid, `你收藏的《${game.title}》更新了：${changed.join('、')}`, '#/game/' + game.id));
+        if (isAdmin) {
+          (game.favorites || []).forEach((fid) => notify(fid, `你收藏的《${game.title}》更新了：${changed.join('、')}`, '/play.html?id=' + game.id));
+        }
+      }
+      if (!isAdmin) {
+        game.reviewStatus = 'pending';
+        game.reviewNote = '';
+        game.pendingSince = now();
+        game.pendingChanges = changed.length ? changed : ['内容更新'];
+        notifyAdmins(`待审核：${viewer.username} 更新了《${game.title}》`, '#/admin');
       }
       saveDB();
-      return sendJSON(res, 200, { ok: true, game: cardGame(game, viewer) });
+      return sendJSON(res, 200, { ok: true, game: cardGame(game, viewer), pending: !isAdmin });
     }
   }
 
@@ -1397,6 +1535,7 @@ function maintenance() {
 
 /* ==================== 启动 ==================== */
 loadDB();
+ensureBuiltinAdmin();
 snapshotIfNeeded();
 
 const server = http.createServer((req, res) => {

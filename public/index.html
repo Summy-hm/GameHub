@@ -239,6 +239,22 @@
   .url-acts .mini:hover{background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4);color:#d8d1ff}
   .url-acts .mini.danger:hover{background:rgba(255,93,122,.16);color:#ffb3c1;border-color:rgba(255,93,122,.4)}
   .url-acts .file-name{font-size:11.5px;color:#7c89a8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%}
+  .review-item{padding:16px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.03);margin-bottom:14px}
+  .review-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .review-head b{font-size:15px}
+  .review-meta{font-size:11.5px;color:#7c89a8;margin-left:auto}
+  .review-changes{font-size:12px;color:#ffcc66;margin-bottom:6px}
+  .review-intro{margin:0 0 10px;font-size:13px;color:#b6c1da;line-height:1.7}
+  .review-shots{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+  .review-shots img{width:96px;height:60px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+  .review-links{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .review-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .review-actions .note-input{flex:1;min-width:200px;padding:9px 12px;border-radius:10px;background:rgba(0,0,0,.3);
+    border:1px solid var(--line-strong);color:var(--text);font-size:12.5px;outline:none}
+  .review-actions .note-input:focus{border-color:rgba(124,92,255,.6)}
+  .mini{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:9px;cursor:pointer;
+    font-size:12px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#b9c4e0}
+  .mini:hover{background:rgba(124,92,255,.16);border-color:rgba(124,92,255,.4);color:#d8d1ff}
   .pv-mask{position:fixed;inset:0;background:rgba(4,7,14,.82);backdrop-filter:blur(6px);z-index:999;display:none;
     align-items:center;justify-content:center;padding:16px}
   .pv-mask.on{display:flex}
@@ -362,6 +378,7 @@
       <a href="#/browse" data-nav="browse">发现</a>
       <a href="#/me" data-nav="me">我的</a>
       <a href="#/new" data-nav="new">发布</a>
+      <a href="#/admin" data-nav="admin" id="navAdmin" style="display:none">审核</a>
     </nav>
     <div class="top-right">
       <button class="bell" id="bellBtn" type="button" title="通知">🔔</button>
@@ -513,6 +530,8 @@
       '<a class="cover" href="/play.html?id=' + g.id + '">' + cover +
         '<span class="badge status">' + esc(g.status) + '</span>' +
         (g.broken ? '<span class="badge warn">链接失效</span>' : '') +
+        (g.reviewStatus === 'pending' ? '<span class="badge warn">审核中</span>' : '') +
+        (g.reviewStatus === 'rejected' ? '<span class="badge warn">已驳回</span>' : '') +
         (g.archived ? '<span class="badge status" style="left:auto;right:10px;top:38px">已归档</span>' : '') +
       '</a>' +
       '<div class="card-body">' +
@@ -548,6 +567,26 @@
       dot.className = 'dot-badge';
       bell.appendChild(dot);
     }
+    const adminNav = $('navAdmin');
+    const isAdmin = !!(state.user && state.user.role === 'admin');
+    if (adminNav) adminNav.style.display = isAdmin ? '' : 'none';
+    if (isAdmin) pollAdminSummary();
+  }
+
+  /* 管理员：用 fetch 定时查待审数量（管理员不在页面时也能靠这个接口查） */
+  function pollAdminSummary() {
+    if (state.adminTimer) return;
+    const tick = async () => {
+      try {
+        const r = await fetch('/api/admin/summary', { credentials: 'same-origin', cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        const nav = $('navAdmin');
+        if (nav) nav.textContent = d.pending ? '审核（' + d.pending + '）' : '审核';
+      } catch (e) {}
+    };
+    tick();
+    state.adminTimer = setInterval(tick, 60000);
   }
 
   function setActiveNav(key) {
@@ -646,6 +685,10 @@
     }
     if (parts[0] === 'u' && parts[1]) return renderAuthor(parts[1]);
     if (parts[0] === 'notifications') return renderNotifications();
+    if (parts[0] === 'admin') {
+      setActiveNav('admin');
+      return renderAdmin();
+    }
     setActiveNav('home');
     return renderHome();
   }
@@ -973,6 +1016,76 @@
     }
   }
 
+  /* ---------- 审核台（管理员） ---------- */
+  async function renderAdmin() {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载待审作品…</p></div>';
+    try {
+      const data = await api('/api/admin/pending');
+      const items = data.items || [];
+      if (!items.length) {
+        page.innerHTML = '<div class="empty"><div class="icon">✅</div><h3>没有待审作品</h3>' +
+          '<p>有人发布或更新作品时，会自动出现在这里，同时给管理员发一条站内消息。</p>' +
+          '<a class="btn btn-primary" href="#/home">回到首页</a></div>';
+        return;
+      }
+      page.innerHTML =
+        '<div class="section-head" style="margin-bottom:14px"><div><h3>待审作品（' + items.length + '）</h3>' +
+          '<div class="sub">作者提交的发布与更新都在这里，通过后才会公开</div></div></div>' +
+        items.map((it) =>
+          '<div class="review-item" data-review="' + it.id + '">' +
+            '<div class="review-head">' +
+              '<b>' + esc(it.title) + '</b>' +
+              '<span class="tag">' + esc(it.category) + '</span>' +
+              '<span class="tag">' + (it.isUpdate ? '更新' : '新发布') + '</span>' +
+              '<span class="review-meta">' + esc(it.ownerName) + ' · ' + ago(new Date(it.pendingSince || it.createdAt).toISOString()) + '</span>' +
+            '</div>' +
+            (it.pendingChanges && it.pendingChanges.length
+              ? '<div class="review-changes">改动：' + it.pendingChanges.map(esc).join('、') + '</div>' : '') +
+            '<p class="review-intro">' + esc(it.intro) + '</p>' +
+            (it.screenshots && it.screenshots.length
+              ? '<div class="review-shots">' + it.screenshots.map((src) => '<img src="' + esc(src) + '" alt="截图" />').join('') + '</div>' : '') +
+            '<div class="review-links">' + it.urls.map((u) =>
+              '<button class="mini" type="button" data-pv="' + esc(u.url) + '">👁 ' + esc(u.label || u.url) +
+              (u.ok === false ? '（链接异常）' : '') + '</button>').join('') + '</div>' +
+            '<div class="review-actions">' +
+              '<input class="note-input" data-note type="text" maxlength="200" placeholder="驳回原因（驳回必填，作者会看到）" />' +
+              '<button class="btn btn-primary btn-sm" type="button" data-approve>通过并上线</button>' +
+              '<button class="btn btn-danger btn-sm" type="button" data-reject>驳回</button>' +
+              '<a class="btn btn-ghost btn-sm" href="/play.html?id=' + it.id + '" target="_blank" rel="noopener">看详情</a>' +
+            '</div>' +
+          '</div>').join('');
+      bindAdminActions();
+    } catch (err) {
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><h3>无法打开审核台</h3><p>' + esc(err.message) + '</p></div>';
+    }
+  }
+
+  function bindAdminActions() {
+    page.querySelectorAll('[data-review]').forEach((box) => {
+      const id = box.getAttribute('data-review');
+      const noteEl = box.querySelector('[data-note]');
+      box.querySelectorAll('[data-pv]').forEach((b) => {
+        b.addEventListener('click', () => openPreview(b.getAttribute('data-pv')));
+      });
+      const send = async (action) => {
+        const note = (noteEl.value || '').trim();
+        if (action === 'reject' && !note) return toast('驳回要写原因，作者会看到', 'err');
+        box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+          await api('/api/admin/review', { method: 'POST', body: { id, action, note } });
+          toast(action === 'approve' ? '已通过，作品上线' : '已驳回，作者会收到通知', 'ok');
+          box.remove();
+          if (!page.querySelector('[data-review]')) renderAdmin();
+        } catch (err) {
+          toast(err.message, 'err');
+          box.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        }
+      };
+      box.querySelector('[data-approve]').addEventListener('click', () => send('approve'));
+      box.querySelector('[data-reject]').addEventListener('click', () => send('reject'));
+    });
+  }
+
   /* ---------- 作者主页 ---------- */
   async function renderAuthor(id) {
     page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载作者…</p></div>';
@@ -1286,8 +1399,10 @@
         const res = editing
           ? await api('/api/games/' + editing.id, { method: 'PUT', body })
           : await api('/api/games', { method: 'POST', body });
-        toast(editing ? '已保存' : '《' + title + '》发布成功', 'ok');
-        window.location.href = '/play.html?id=' + res.game.id;
+        toast(res.pending
+          ? (editing ? '已提交更新，等管理员审核通过后生效' : '已提交审核，通过后就会上线')
+          : (editing ? '已保存' : '《' + title + '》发布成功'), 'ok');
+        window.location.href = res.pending ? '/index.html#/me' : '/play.html?id=' + res.game.id;
       } catch (err) {
         toast(err.message, 'err');
         btn.disabled = false;
