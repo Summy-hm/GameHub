@@ -114,6 +114,7 @@
   .search-inline input:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
   .hero-stats{display:flex;gap:22px;margin-top:20px;flex-wrap:wrap;font-size:12.5px;color:#8f9cba}
   .hero-stats b{color:#e8eeff;font-size:17px; margin-right:4px}
+  .hero-create{margin-top:18px;padding:13px 22px;font-size:14px;border-radius:13px}
 
   /* 板块 */
   .section{margin-bottom:34px}
@@ -377,7 +378,6 @@
       <a href="#/home" data-nav="home">首页</a>
       <a href="#/browse" data-nav="browse">发现</a>
       <a href="#/me" data-nav="me">我的</a>
-      <a href="#/new" data-nav="new">发布</a>
       <a href="#/admin" data-nav="admin" id="navAdmin" style="display:none">审核</a>
     </nav>
     <div class="top-right">
@@ -713,6 +713,7 @@
           '<span><b>' + (s.users || 0) + '</b>位作者与玩家</span>' +
           '<span><b>' + (s.ratings || 0) + '</b>条真实评分</span>' +
         '</div>' +
+        '<a class="btn btn-primary hero-create" href="#/new">创造属于你的作品 →</a>' +
       '</section>';
 
       if (data.feed && data.feed.length) {
