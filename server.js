@@ -38,7 +38,7 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, settings: { oauth: {} } };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} } };
 
 function normalizeUser(u) {
   const merged = Object.assign(
@@ -231,6 +231,32 @@ function nextGameId() {
   }
   return String(cap + 1);
 }
+/* 作品 ID 的兼容层：老 ID 永远能用
+   - 作品被改 ID 时，旧 ID 进 db.aliases（old → new），旧链接 301 / API 307 到新地址
+   - 任何曾经存在过的 ID 都不会变成死链 */
+function resolveGameId(id) {
+  const raw = String(id || '');
+  const alias = db.aliases || {};
+  let cur = raw;
+  for (let i = 0; i < 8; i++) {
+    if ((db.games || []).some((g) => String(g.id) === cur)) return cur;
+    const next = alias[cur];
+    if (!next || String(next) === cur) break;
+    cur = String(next);
+  }
+  return (db.games || []).some((g) => String(g.id) === cur) ? cur : raw;
+}
+
+function findGame(id) {
+  const gid = resolveGameId(id);
+  return (db.games || []).find((g) => String(g.id) === gid) || null;
+}
+
+function movedNotice(res, newPath, code) {
+  res.writeHead(code || 301, { Location: newPath, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
 const nowISO = () => new Date().toISOString();
 const now = () => Date.now();
 
@@ -1292,6 +1318,16 @@ async function handleApi(req, res, pathname) {
   const url = new URL(req.url, 'http://localhost');
   const qp = url.searchParams;
   refreshDB();
+
+  /* 老 ID 兜底：/api/games/<老ID>/... → 307 到当前 ID（307 保持方法与请求体，fetch 透明跟随） */
+  const aliasHit = pathname.match(/^\/api\/games\/([^/]+)(\/.*)?$/);
+  if (aliasHit) {
+    const fixed = resolveGameId(aliasHit[1]);
+    if (fixed !== aliasHit[1]) {
+      const qs = url.search ? url.search : '';
+      return movedNotice(res, '/api/games/' + fixed + (aliasHit[2] || '') + qs, 307);
+    }
+  }
 
   /* 注册 */
   if (pathname === '/api/register' && method === 'POST') {
@@ -2421,6 +2457,56 @@ async function handleApi(req, res, pathname) {
     return sendJSON(res, 200, { ok: true, message: '密码已重置，旧令牌已全部失效' });
   }
 
+  /* ==================== 改作品 ID（旧 ID 自动兜底跳转） ==================== */
+  const renameM = pathname.match(/^\/api\/games\/([^/]+)\/rename$/);
+  if (renameM && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = findGame(renameM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    const newId = String(body.newId || body.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(newId)) {
+      return sendJSON(res, 400, { ok: false, message: '新 ID 只能用字母、数字、下划线、短横线，1-32 位' });
+    }
+    if (newId === String(game.id)) return sendJSON(res, 400, { ok: false, message: '新 ID 和现在一样' });
+    const oldId = String(game.id);
+    db.aliases = db.aliases || {};
+    /* 以前用过、但指向的正是这个作品的 ID，可以拿回来（不算被占） */
+    const aliasTarget = db.aliases[newId] ? resolveGameId(db.aliases[newId]) : '';
+    const taken = (db.games || []).some((g) => String(g.id) === newId) ||
+      (aliasTarget && aliasTarget !== oldId);
+    if (taken) return sendJSON(res, 409, { ok: false, message: '这个 ID 已经被占了，换一个' });
+    if (db.aliases[newId]) delete db.aliases[newId];
+    /* 旧的旧 ID 也一起指到新 ID，链条只留一层 */
+    Object.keys(db.aliases).forEach((k) => {
+      if (String(db.aliases[k]) === oldId) db.aliases[k] = newId;
+    });
+    db.aliases[oldId] = newId;
+    game.id = newId;
+    game.updatedAt = nowISO();
+
+    (db.pulls || []).forEach((pr) => { if (String(pr.gameId) === oldId) pr.gameId = newId; });
+    (db.reports || []).forEach((r) => { if (String(r.gameId) === oldId) r.gameId = newId; });
+    (db.users || []).forEach((u) => (u.redeemCodes || []).forEach((c) => {
+      if (String(c.gameId) === oldId) c.gameId = newId;
+    }));
+
+    try {
+      const from = gitPath(oldId);
+      const to = gitPath(newId);
+      if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+    } catch (err) {
+      console.error('[rename] git 目录迁移失败：', err.message);
+    }
+    game.urls = (game.urls || []).map((u) => (
+      /^\/g\/[A-Za-z0-9_-]+$/.test(String(u.url || '')) ? { label: u.label, url: '/g/' + newId } : u
+    ));
+    saveDB();
+    return sendJSON(res, 200, { ok: true, id: newId, oldId, alias: db.aliases[oldId] });
+  }
+
   /* ==================== 令牌读写作品（API / 拉取 / 载入） ==================== */
   const srcMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/source$/);
   if (srcMatch) {
@@ -3058,7 +3144,9 @@ function sendHTML(res, status, html) {
 }
 
 function serveGameDoc(req, res, id) {
-  const game = db.games.find((g) => g.id === id);
+  const fixedId = resolveGameId(id);
+  if (fixedId !== String(id)) return movedNotice(res, '/g/' + fixedId + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 301);
+  const game = db.games.find((g) => String(g.id) === String(id));
   const viewer = getSessionUser(req);
   const notFound = () => sendHTML(res, 404,
     '<!doctype html><meta charset="utf-8"><body style="background:#0b0d13;color:#9aa6c4;' +
@@ -3265,12 +3353,12 @@ function gitBackend(req, res, pathname) {
       message: '当前运行环境没有安装 git，git 协议暂不可用（镜像里需要 apk add git）'
     });
   }
-  const m = pathname.match(/^\/git\/([a-f0-9]+)\.git(\/.*)?$/);
+  const m = pathname.match(/^\/git\/([A-Za-z0-9_-]+)\.git(\/.*)?$/);
   if (!m) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('repo not found');
   }
-  const game = db.games.find((g) => g.id === m[1]);
+  const game = findGame(m[1]);
   if (!game) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('repo not found');
@@ -3453,8 +3541,14 @@ const server = http.createServer((req, res) => {
     return res.end('405 Method Not Allowed');
   }
 
-  const gdoc = pathname.match(/^\/g\/([a-f0-9]+)$/);
+  const gdoc = pathname.match(/^\/g\/([A-Za-z0-9_-]+)$/);
   if (gdoc) return serveGameDoc(req, res, gdoc[1]);
+
+  /* 其它常见写法都跳到正规地址：/game/<id>、/<id>（纯数字或 16 位 hex） */
+  const altGame = pathname.match(/^\/(?:game\/)?(\d{1,32}|[a-f0-9]{16})$/);
+  if (altGame) {
+    return movedNotice(res, '/g/' + resolveGameId(altGame[1]) + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 301);
+  }
 
   serveStatic(req, res, pathname);
 });

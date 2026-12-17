@@ -80,6 +80,12 @@
     border:1px solid var(--line);background:rgba(255,255,255,.06);color:#dfe6ff}
   .pr .acts button.ok{color:#04121a;background:linear-gradient(135deg,#5eead4,var(--cyan));border:0;font-weight:700}
   .pr .acts button.danger{color:#ffb3c1;border-color:rgba(255,93,122,.35)}
+  /* 首屏快捷入口 */
+  .quicknav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 2px}
+  .quicknav button{font-size:12px;padding:8px 13px;border-radius:999px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(124,92,255,.1);color:#cfd6ff}
+  .quicknav button:hover{border-color:rgba(124,92,255,.5);background:rgba(124,92,255,.2)}
+  .quicknav button .num{opacity:.7;margin-left:5px}
   /* 逐行 diff */
   .pr-wrap{margin-bottom:10px}
   .pr-wrap .pr{margin-bottom:0}
@@ -427,9 +433,16 @@
           '<button class="btn ghost-danger" id="reportBtn" type="button">举报</button>' +
           (game.canManage ? '<a class="btn" href="/#/edit/' + game.id + '">编辑作品</a>' : '') +
         '</div>' +
+        '<div class="quicknav">' +
+          '<button type="button" data-jump="entrySec">▶ 开始玩</button>' +
+          (me || game.canManage ? '<button type="button" data-jump="prSec">拉取请求 PR' +
+            (game.openPulls ? '<span class="num">' + game.openPulls + '</span>' : '') + '</button>' : '') +
+          (game.canManage ? '<button type="button" data-jump="gitList">分支与提交</button>' : '') +
+          (game.ci ? '<button type="button" data-jump="ciSec">自动化构建 CI</button>' : '') +
+        '</div>' +
       '</div>' +
       gallery + video +
-      '<div class="section">' +
+      '<div class="section" id="entrySec">' +
         '<h2>选择入口开始游戏</h2>' +
         '<p class="sub">打开后会记录一次点击，帮助作者了解入口表现</p>' +
         '<div class="entries">' + entries + '</div>' +
@@ -456,7 +469,7 @@
         ((c.ok !== undefined ? c.ok : c.pass) ? '✔' : '✖') + '</span>' +
         '<span class="t">' + esc(c.name || '') + (c.detail ? ' <span class="d">' + esc(c.detail) + '</span>' : '') + '</span></div>'
     ).join('');
-    return '<h2>自动化构建 CI</h2>' +
+    return '<h2 id="ciSec">自动化构建 CI</h2>' +
       '<p class="sub">CI（自动化构建）最近一次检查：' + game.ci.pass + '/' + game.ci.total + ' 通过' +
         (game.ci.at ? ' · ' + timeText(game.ci.at) : '') +
         (game.ci.version ? ' · 对应版本 ' + esc(game.ci.version) : '') + '</p>' +
@@ -510,10 +523,12 @@
       ciBlock() +
       (ciBlock() ? '<div style="height:18px"></div>' : '') +
       orgBlock() +
-      '<h2 style="margin-top:18px">拉取请求 PR</h2>' +
-      '<p class="sub" id="prSub">PR（拉取请求）就是不改别人代码、先提个方案让别人合并：正在读取…</p>' +
-      '<div id="prList"></div>' +
-      prFormHTML() +
+      '<div id="prSec">' +
+        '<h2 style="margin-top:18px">拉取请求 PR</h2>' +
+        '<p class="sub" id="prSub">PR（拉取请求）就是不改别人代码、先提个方案让别人合并：正在读取…</p>' +
+        '<div id="prList"></div>' +
+        prFormHTML() +
+      '</div>' +
       '<div id="gitSec"></div>' +
       gitBlock() +
     '</div>';
@@ -619,16 +634,16 @@
   async function initGit() {
     const host = document.getElementById('gitSec');
     if (!host || !game.canManage) return;
-    host.innerHTML = '<h2 style="margin-top:18px">分支与提交</h2><p class="sub">正在读取仓库…</p>';
+    host.innerHTML = '<h2 style="margin-top:18px" id="gitList">分支与提交</h2><p class="sub">正在读取仓库…</p>';
     let d;
     try {
       d = await api('/api/games/' + encodeURIComponent(id) + '/git');
     } catch (err) {
-      host.innerHTML = '<h2 style="margin-top:18px">分支与提交</h2><p class="sub">读取失败：' + esc(err.message) + '</p>';
+      host.innerHTML = '<h2 style="margin-top:18px" id="gitList">分支与提交</h2><p class="sub">读取失败：' + esc(err.message) + '</p>';
       return;
     }
     if (!d.hasRepo) {
-      host.innerHTML = '<h2 style="margin-top:18px">分支与提交</h2>' +
+      host.innerHTML = '<h2 style="margin-top:18px" id="gitList">分支与提交</h2>' +
         '<p class="sub">还没有仓库。用下面的 git 命令推一次，或者直接在编辑页发布，系统会自动建仓并留第一条提交。</p>';
       return;
     }
@@ -653,7 +668,7 @@
       '</div>' +
       '<div class="cm-diff" id="cmdiff-' + esc(c.short) + '"></div>').join('');
     host.innerHTML =
-      '<h2 style="margin-top:18px">分支与提交</h2>' +
+      '<h2 style="margin-top:18px" id="gitList">分支与提交</h2>' +
       '<p class="sub">' + gitState.branches.length + ' 个分支 · ' + (gitState.commits || []).length + ' 条提交（' +
         esc(gitState.current) + '）。点提交可以看和当前发布的逐行差异，也能一键回滚。</p>' +
       '<div class="brs">' + branches + '</div>' +
@@ -803,6 +818,16 @@
   }
 
   function bind() {
+    document.querySelectorAll('.quicknav [data-jump]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const el = document.getElementById(b.dataset.jump);
+        if (!el) return toast('这个区块还没加载出来，稍等一下', 'err');
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.style.transition = 'background .5s';
+        el.style.background = 'rgba(124,92,255,.14)';
+        setTimeout(() => { el.style.background = ''; }, 1200);
+      });
+    });
     const fav = document.getElementById('favBtn');
     if (fav) {
       fav.addEventListener('click', async () => {

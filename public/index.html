@@ -517,6 +517,44 @@
     .actions .play{flex:1}
     .form-card{padding:20px 16px}
   }
+  /* 编辑页协作：逐行 diff */
+  .diff-head{display:flex;gap:10px;font-size:11.5px;margin:8px 0 6px}
+  .diff-head .add{color:#7ef0b2}
+  .diff-head .del{color:#ff9aac}
+  .diff-meta{font-size:11.5px;color:#a9b4cf;line-height:1.9;margin:6px 0 8px;padding:9px 11px;
+    border-radius:10px;background:rgba(124,92,255,.09);border:1px solid rgba(124,92,255,.25)}
+  .diff-box{max-height:360px;overflow:auto;border-radius:12px;border:1px solid var(--line);
+    background:rgba(0,0,0,.34);padding:8px 0;font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.75}
+  .diff-box .dl{display:flex;padding:0 10px;white-space:pre;color:#a9b8d6}
+  .diff-box .dl .sg{width:14px;flex:none;opacity:.6}
+  .diff-box .dl.add{background:rgba(61,220,151,.12);color:#a8f0cd}
+  .diff-box .dl.del{background:rgba(255,93,122,.12);color:#ffc1cd}
+  .diff-box .dl.skip{color:#7c89a8;font-style:italic;padding:4px 10px}
+  .pr-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;
+    border:1px solid var(--line);background:rgba(0,0,0,.2);margin-bottom:8px}
+  .pr-row .info{min-width:0;flex:1}
+  .pr-row .info b{display:block;font-size:13px}
+  .pr-row .info span{font-size:11px;color:#7c89a8}
+  .pr-row .acts{display:flex;gap:6px;flex:none}
+  .pr-row .acts button{font-size:11px;padding:5px 10px;border-radius:9px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(255,255,255,.06);color:#dfe6ff}
+  .pr-row .acts button.ok{color:#a8f0cd;border-color:rgba(61,220,151,.4)}
+  .pr-row .acts button.danger{color:#ffb3c1;border-color:rgba(255,93,122,.32)}
+  .br-chips{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}
+  .br-chips button{font-size:11.5px;padding:6px 11px;border-radius:999px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);color:#c3cde5;font-family:ui-monospace,Menlo,monospace}
+  .br-chips button.on{border-color:rgba(34,211,238,.55);background:rgba(34,211,238,.14);color:#9fe8f5}
+  .cm-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;
+    border:1px solid var(--line);background:rgba(0,0,0,.18);margin-bottom:7px}
+  .cm-row .info{min-width:0;flex:1}
+  .cm-row .info b{display:block;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cm-row .info span{font-size:10.5px;color:#7c89a8;font-family:ui-monospace,Menlo,monospace}
+  .cm-row .acts{display:flex;gap:6px;flex:none}
+  .cm-row .acts button{font-size:11px;padding:5px 9px;border-radius:9px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(255,255,255,.06);color:#dfe6ff}
+  .cm-row .acts button.danger{color:#ffb3c1;border-color:rgba(255,93,122,.32)}
+  .sub-h{font-size:13px;margin:16px 0 8px;color:#dfe6ff}
+
 </style>
 </head>
 <body>
@@ -649,7 +687,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261217e';
+  const BUILD_TAG = '20261217f';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -2096,7 +2134,7 @@
     box.innerHTML =
       '<div class="pane-card">' +
         '<h3>我的组织</h3>' +
-        '<p class="hint">组织可以把多个人的作品放在一起管理：组织成员都能协作作品，维护者可以直接合并 PR。</p>' +
+        '<p class="hint">组织可以把多个人的作品放在一起管理：组织成员都能协作作品，维护者可以在作品页或编辑页的「🔀 拉取请求 PR」里看逐行改动并合并。</p>' +
         '<div class="token-form">' +
           '<input id="orgName" type="text" maxlength="24" placeholder="组织名，2-24 个字" />' +
           '<button class="btn btn-primary" id="orgCreate" type="button">新建组织</button>' +
@@ -2619,6 +2657,111 @@
     ].join('\n')
   };
 
+  /* ---------- 逐行对比（编辑页协作也用） ---------- */
+  function lineDiff(aText, bText) {
+    const A = String(aText || '').split('\n');
+    const B = String(bText || '').split('\n');
+    let s0 = 0;
+    while (s0 < A.length && s0 < B.length && A[s0] === B[s0]) s0++;
+    let ea = A.length - 1;
+    let eb = B.length - 1;
+    while (ea >= s0 && eb >= s0 && A[ea] === B[eb]) { ea--; eb--; }
+    const midA = A.slice(s0, ea + 1);
+    const midB = B.slice(s0, eb + 1);
+    const rows = [];
+    const push = (t, text) => rows.push({ t, text });
+    const lead = Math.min(s0, 2);
+    for (let i = 0; i < lead; i++) push('same', A[i]);
+    if (s0 > lead) push('skip', '… 前面 ' + (s0 - lead) + ' 行相同');
+    const n = midA.length;
+    const m = midB.length;
+    if (n * m > 120000) {
+      midA.forEach((t) => push('del', t));
+      midB.forEach((t) => push('add', t));
+    } else {
+      const dp = new Array(n + 1);
+      for (let i = 0; i <= n; i++) dp[i] = new Uint16Array(m + 1);
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+          dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+      let i = 0, j = 0;
+      while (i < n && j < m) {
+        if (midA[i] === midB[j]) { push('same', midA[i]); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) { push('del', midA[i]); i++; }
+        else { push('add', midB[j]); j++; }
+      }
+      while (i < n) { push('del', midA[i]); i++; }
+      while (j < m) { push('add', midB[j]); j++; }
+    }
+    const tail = Math.min(A.length - 1 - ea, 2);
+    for (let k = 1; k <= tail; k++) push('same', A[ea + k]);
+    return rows;
+  }
+
+  function diffHTML(a, b, maxLines) {
+    const rows = lineDiff(a, b);
+    const lim = maxLines || 400;
+    const adds = rows.filter((r) => r.t === 'add').length;
+    const dels = rows.filter((r) => r.t === 'del').length;
+    if (!adds && !dels) return '<div class="diff-box"><div class="dl skip">两边代码完全一样</div></div>';
+    let shown = 0, cut = false;
+    const body = [];
+    for (const r of rows) {
+      if (shown >= lim) { cut = true; break; }
+      if (r.t === 'skip') { body.push('<div class="dl skip">' + esc(r.text) + '</div>'); continue; }
+      body.push('<div class="dl ' + (r.t === 'same' ? '' : r.t) + '"><span class="sg">' +
+        (r.t === 'add' ? '+' : r.t === 'del' ? '-' : ' ') + '</span>' + esc(r.text || ' ') + '</div>');
+      shown++;
+    }
+    if (cut) body.push('<div class="dl skip">… 还有更多行没显示（共 ' + rows.length + ' 行）</div>');
+    return '<div class="diff-head"><span class="add">+' + adds + '</span><span class="del">-' + dels + '</span></div>' +
+      '<div class="diff-box">' + body.join('') + '</div>';
+  }
+
+  function prPaneHTML(g) {
+    return '<div class="form-card pub-pane" id="prPane" style="display:none">' +
+      '<div class="pub-note"><span><b>PR = 拉取请求</b>：不改主线，先提一个方案。这里能看到这个作品的全部 PR，逐行看改动，再决定合并还是关闭。</span>' +
+        '<button class="mini" id="prRefresh" type="button">↻ 刷新</button></div>' +
+      '<div id="editPrList"><p class="counter">正在读取 PR…</p></div>' +
+      '<h3 class="sub-h">提交一个 PR</h3>' +
+      '<div class="f-row"><label for="ePrTitle"><span>这次改了什么</span><span class="req">*</span></label>' +
+        '<input id="ePrTitle" type="text" maxlength="80" placeholder="例如：把标题改成霓虹色，顺手修了重开按钮" /></div>' +
+      '<div class="f-row"><label for="ePrBody"><span>补充说明</span></label>' +
+        '<textarea id="ePrBody" rows="2" maxlength="500" placeholder="为什么这么改（可选）"></textarea></div>' +
+      '<div class="two-col">' +
+        '<div class="f-row"><label for="ePrVersion"><span>顺带改版本号</span></label>' +
+          '<input id="ePrVersion" type="text" maxlength="20" placeholder="v1.2.0（可选）" /></div>' +
+        '<div class="f-row"><label for="ePrTitleNew"><span>改作品名</span></label>' +
+          '<input id="ePrTitleNew" type="text" maxlength="40" placeholder="可选" /></div>' +
+      '</div>' +
+      '<div class="f-row"><label for="ePrCode"><span>新的 HTML 代码</span><span class="counter">留空就只改上面的信息</span></label>' +
+        '<textarea id="ePrCode" rows="8" spellcheck="false" placeholder="粘贴改好的代码…">' + esc(g.code || '') + '</textarea></div>' +
+      '<div><button class="btn btn-primary" id="ePrSubmit" type="button">提交 PR</button></div>' +
+    '</div>';
+  }
+
+  function gitPaneHTML(g) {
+    return '<div class="form-card pub-pane" id="gitPane" style="display:none">' +
+      '<div class="pub-note"><span><b>分支与提交</b>：<code>git push</code> 推上来的分支都会出现在这里，可以逐行看差异、合并到主线、或回滚到任意一次提交。</span>' +
+        '<button class="mini" id="gitRefresh" type="button">↻ 刷新</button></div>' +
+      '<div id="editGitBox"><p class="counter">正在读取仓库…</p></div>' +
+    '</div>';
+  }
+
+  /* 相对时间，协作页用 */
+  function relTime(v) {
+    const t = new Date(v || 0).getTime();
+    if (!t) return '';
+    const d = Date.now() - t;
+    if (d < 60e3) return '刚刚';
+    if (d < 3600e3) return Math.floor(d / 60e3) + ' 分钟前';
+    if (d < 86400e3) return Math.floor(d / 3600e3) + ' 小时前';
+    if (d < 30 * 86400e3) return Math.floor(d / 86400e3) + ' 天前';
+    return new Date(t).toISOString().slice(0, 10);
+  }
+
   function renderPublish(editing) {
     const g = editing || {};
     const cats = state.meta.categories || ['其他'];
@@ -2639,6 +2782,8 @@
       '<div class="pub-tabs" id="entryTabs">' +
         '<button type="button" data-tab="link">🔗 链接 / 上传文件</button>' +
         '<button type="button" data-tab="code">&lt;/&gt; 在线写代码</button>' +
+        (editing ? '<button type="button" data-tab="pr">🔀 拉取请求 PR</button>' +
+          '<button type="button" data-tab="git">🌿 分支与提交</button>' : '') +
       '</div>' +
       '<form id="gameForm" novalidate>' +
         '<div class="form-card pub-pane" id="linkPane">' +
@@ -2654,6 +2799,11 @@
           '</div>' +
           '<div class="f-row"><label for="gVersion"><span>版本号</span><span class="counter">选填，形如 v1.0.4，会显示在作品卡片上</span></label>' +
             '<input id="gVersion" type="text" maxlength="20" placeholder="v1.0.0" value="' + esc(g.version || '') + '" /></div>' +
+          (editing ? '<div class="f-row"><label><span>作品 ID</span><span class="counter">改 ID 后，所有旧链接会自动 301 跳到新地址，永远不会死链</span></label>' +
+            '<div style="display:flex;gap:8px;align-items:center">' +
+              '<input id="gIdView" type="text" value="' + esc(g.id) + '" readonly style="flex:1" />' +
+              '<button class="mini" id="gIdChange" type="button">改 ID</button>' +
+            '</div></div>' : '') +
           '<div class="f-row"><label><span>标签</span><span class="counter">空格分隔，最多 6 个，用于聚合同类作品</span></label>' +
             '<input id="gTags" type="text" placeholder="像素 肉鸽 单机" value="' + esc(tags) + '" />' +
             '<div class="tag-presets" id="tagPresets">' + TAG_PRESETS.map((t) =>
@@ -2706,6 +2856,7 @@
             '</div>' +
           '</div>' +
         '</div>' +
+        (editing ? prPaneHTML(g) + gitPaneHTML(g) : '') +
         '<div class="form-actions pub-actions">' +
           '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
           '<button class="btn btn-primary" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
@@ -2803,13 +2954,19 @@
     const codeEl = $('gCode');
     let entryTab = startTab;
 
+    const prPane = $('prPane');
+    const gitPane = $('gitPane');
     function setTab(tab) {
       entryTab = tab;
       linkPane.style.display = tab === 'link' ? '' : 'none';
       codePane.style.display = tab === 'code' ? '' : 'none';
+      if (prPane) prPane.style.display = tab === 'pr' ? '' : 'none';
+      if (gitPane) gitPane.style.display = tab === 'git' ? '' : 'none';
       page.querySelectorAll('#entryTabs button').forEach((b) => {
         b.classList.toggle('on', b.dataset.tab === tab);
       });
+      if (tab === 'pr') loadPrs();
+      if (tab === 'git') loadGit();
     }
 
     page.querySelectorAll('#entryTabs button').forEach((b) => {
@@ -3315,6 +3472,225 @@
         btn.textContent = editing ? '保存修改' : '确认发布';
       }
     });
+
+    /* ---- 作品 ID：改名后旧链接自动兜底 ---- */
+    const idChange = $('gIdChange');
+    if (idChange && editing) idChange.addEventListener('click', async () => {
+      const next = prompt('新的作品 ID（字母、数字、下划线、短横线，1-32 位）\n改完旧链接会自动跳到新地址，不会失效。', editing.id);
+      if (next == null) return;
+      const v = next.trim();
+      if (!v || v === editing.id) return;
+      idChange.disabled = true;
+      try {
+        const d = await api('/api/games/' + encodeURIComponent(editing.id) + '/rename', { method: 'POST', body: { newId: v } });
+        toast('ID 已改为 ' + d.id + '，旧链接会自动跳转', 'ok');
+        setTimeout(() => { location.hash = '#/edit/' + d.id; location.reload(); }, 700);
+      } catch (err) { toast(err.message, 'err'); idChange.disabled = false; }
+    });
+
+    /* ---- 协作页签：拉取请求 PR ---- */
+    const gid = editing ? editing.id : '';
+    let prsCache = [];
+
+    async function loadPrs() {
+      const box = $('editPrList');
+      if (!box || !gid) return;
+      box.innerHTML = '<p class="counter">正在读取 PR…</p>';
+      let d;
+      try { d = await api('/api/games/' + encodeURIComponent(gid) + '/pulls'); }
+      catch (err) { box.innerHTML = '<p class="counter">读取失败：' + esc(err.message) + '</p>'; return; }
+      prsCache = d.pulls || [];
+      if (!prsCache.length) {
+        box.innerHTML = '<div class="empty" style="padding:26px 16px"><p style="margin:0">还没有 PR。下面提交一个：改代码、改简介、改版本号都行。</p></div>';
+        return;
+      }
+      box.innerHTML = prsCache.map((p) =>
+        '<div class="pr-row">' +
+          '<span class="badge ' + p.status + '">' + ({ open: '待合并', merged: '已合并', closed: '已关闭' }[p.status] || esc(p.status)) + '</span>' +
+          '<div class="info"><b>' + esc(p.title) + '</b><span>' + esc(p.author) + ' · ' + relTime(p.createdAt) +
+            (p.changed && p.changed.length ? ' · 改动：' + esc(p.changed.join('、')) : '') +
+            (p.newVersion ? ' · 版本 ' + esc(p.baseVersion || '') + ' → ' + esc(p.newVersion) : '') + '</span></div>' +
+          '<div class="acts">' +
+            '<button type="button" data-prdiff="' + p.id + '">看逐行改动</button>' +
+            (p.status === 'open' && d.canMerge
+              ? '<button class="ok" type="button" data-prmerge="' + p.id + '">合并</button>' +
+                '<button class="danger" type="button" data-prclose="' + p.id + '">关闭</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div id="eprdiff-' + p.id + '" style="margin:-4px 0 12px"></div>').join('');
+    }
+
+    if (editing) {
+      const box = $('editPrList');
+      if (box) {
+        box.addEventListener('click', async (e) => {
+          const dBtn = e.target.closest('[data-prdiff]');
+          const mBtn = e.target.closest('[data-prmerge]');
+          const cBtn = e.target.closest('[data-prclose]');
+          if (dBtn) {
+            const host = $('eprdiff-' + dBtn.dataset.prdiff);
+            if (!host) return;
+            if (host.dataset.open === '1') { host.innerHTML = ''; host.dataset.open = '0'; return; }
+            host.dataset.open = '1';
+            host.innerHTML = '<p class="counter">正在比对…</p>';
+            try {
+              const d = await api('/api/pulls/' + dBtn.dataset.prdiff + '/diff');
+              const meta = [];
+              if (d.head.version) meta.push('版本号：' + (d.base.version || '') + ' → ' + d.head.version);
+              if (d.head.title) meta.push('作品名：' + d.base.title + ' → ' + d.head.title);
+              if (d.head.intro) meta.push('简介也改了');
+              const headCode = d.head.hasCode ? d.head.code : d.base.code;
+              host.innerHTML = (meta.length ? '<div class="diff-meta">' + esc(meta.join('\n')) + '</div>' : '') +
+                (d.head.hasCode ? diffHTML(d.base.code || '', headCode, 400)
+                  : '<div class="diff-box"><div class="dl skip">这个 PR 没改代码，只改了上面的信息</div></div>');
+            } catch (err) {
+              host.innerHTML = '<div class="diff-box"><div class="dl skip">' + esc(err.message) + '</div></div>';
+            }
+            return;
+          }
+          if (mBtn) {
+            if (!confirm('合并这个 PR？会直接更新作品代码并重跑自动化构建。')) return;
+            try { await api('/api/pulls/' + mBtn.dataset.prmerge + '/merge', { method: 'POST' }); toast('已合并', 'ok'); loadPrs(); }
+            catch (err) { toast(err.message, 'err'); }
+            return;
+          }
+          if (cBtn) {
+            if (!confirm('关闭这个 PR？')) return;
+            try { await api('/api/pulls/' + cBtn.dataset.prclose + '/close', { method: 'POST' }); toast('已关闭', 'ok'); loadPrs(); }
+            catch (err) { toast(err.message, 'err'); }
+          }
+        });
+      }
+      const r = $('prRefresh');
+      if (r) r.addEventListener('click', loadPrs);
+      const sub = $('ePrSubmit');
+      if (sub) sub.addEventListener('click', async () => {
+        const title = $('ePrTitle').value.trim();
+        if (!title) return toast('写一句改了什么', 'err');
+        const body = {
+          title,
+          body: $('ePrBody').value.trim(),
+          version: $('ePrVersion').value.trim(),
+          newTitle: $('ePrTitleNew').value.trim(),
+          code: $('ePrCode').value
+        };
+        sub.disabled = true; sub.textContent = '提交中…';
+        try {
+          await api('/api/games/' + encodeURIComponent(gid) + '/pulls', { method: 'POST', body });
+          toast('PR 已提交，去列表里看', 'ok');
+          $('ePrTitle').value = '';
+          loadPrs();
+        } catch (err) { toast(err.message, 'err'); }
+        finally { sub.disabled = false; sub.textContent = '提交 PR'; }
+      });
+    }
+
+    /* ---- 协作页签：分支与提交 ---- */
+    let gState = { branches: [], current: 'main', commits: [] };
+
+    async function loadGit() {
+      const box = $('editGitBox');
+      if (!box || !gid) return;
+      box.innerHTML = '<p class="counter">正在读取仓库…</p>';
+      let d;
+      try { d = await api('/api/games/' + encodeURIComponent(gid) + '/git'); }
+      catch (err) { box.innerHTML = '<p class="counter">读取失败：' + esc(err.message) + '</p>'; return; }
+      if (!d.hasRepo) {
+        box.innerHTML = '<div class="empty" style="padding:26px 16px"><p style="margin:0 0 12px">还没有 git 仓库。' +
+          '在编辑页保存一次、或用下面的命令推一次，系统会自动建仓并留第一条提交。</p>' +
+          '<pre style="text-align:left;font-size:11px;overflow:auto;color:#a9b8d6;background:rgba(0,0,0,.3);padding:10px;border-radius:10px">' +
+          'git clone ' + location.origin + '/git/' + gid + '.git' + '\n' +
+          'cd ' + gid + '\n' +
+          'git remote set-url origin https://&lt;用户名&gt;:&lt;令牌&gt;@' + location.host + '/git/' + gid + '.git\n' +
+          'echo hi &gt; index.html && git add -A && git commit -m first && git push origin HEAD:main</pre></div>';
+        return;
+      }
+      gState = { branches: d.branches || [], current: 'main', commits: d.commits || [] };
+      renderGitBox();
+    }
+
+    function renderGitBox() {
+      const box = $('editGitBox');
+      if (!box) return;
+      const chips = gState.branches.map((b) =>
+        '<button type="button" class="' + (b.name === gState.current ? 'on' : '') + '" data-br="' + esc(b.name) + '">' +
+          esc(b.name) + '  ' + esc(b.short) + '</button>').join('');
+      const commits = (gState.commits || []).map((c) =>
+        '<div class="cm-row">' +
+          '<div class="info"><b>' + esc(c.subject || '(无说明)') + '</b>' +
+            '<span>' + esc(c.short) + ' · ' + esc(c.author) + ' · ' + esc(String(c.date).slice(0, 16)) + '</span></div>' +
+          '<div class="acts">' +
+            '<button type="button" data-cmview="' + esc(c.sha) + '">看改动</button>' +
+            '<button class="danger" type="button" data-cmrevert="' + esc(c.sha) + '">回滚到此</button>' +
+          '</div>' +
+        '</div>' +
+        '<div id="ecmdiff-' + esc(c.short) + '" style="margin:-2px 0 10px"></div>').join('');
+      box.innerHTML =
+        '<p class="counter" style="margin:0 0 8px">' + gState.branches.length + ' 个分支 · ' +
+          (gState.commits || []).length + ' 条提交（' + esc(gState.current) + '）</p>' +
+        '<div class="br-chips">' + chips + '</div>' +
+        (gState.current !== 'main'
+          ? '<div style="margin:6px 0 12px"><button class="btn btn-primary" id="eMergeBtn" type="button">把 ' +
+            esc(gState.current) + ' 合并到主线</button></div>' : '') +
+        '<div>' + commits + '</div>' +
+        '<div style="margin-top:6px;font-size:11.5px;color:#7c89a8;line-height:1.9">' +
+          '推分支：<code>git checkout -b feat/xxx && git push origin feat/xxx</code>，回来点「↻ 刷新」就能看到。' +
+        '</div>';
+    }
+
+    if (editing) {
+      const box = $('editGitBox');
+      if (box) {
+        box.addEventListener('click', async (e) => {
+          const br = e.target.closest('[data-br]');
+          const view = e.target.closest('[data-cmview]');
+          const rev = e.target.closest('[data-cmrevert]');
+          const merge = e.target.closest('#eMergeBtn');
+          if (br) {
+            gState.current = br.dataset.br;
+            renderGitBox();
+            try {
+              const d = await api('/api/games/' + encodeURIComponent(gid) + '/git/commits?ref=' + encodeURIComponent(gState.current));
+              gState.commits = d.commits || [];
+            } catch (err) { gState.commits = []; toast(err.message, 'err'); }
+            renderGitBox();
+            return;
+          }
+          if (view) {
+            const sha = view.dataset.cmview;
+            const host = $('ecmdiff-' + sha.slice(0, 7));
+            if (!host) return;
+            if (host.dataset.open === '1') { host.innerHTML = ''; host.dataset.open = '0'; return; }
+            host.dataset.open = '1';
+            host.innerHTML = '<p class="counter">正在读取…</p>';
+            try {
+              const d = await api('/api/games/' + encodeURIComponent(gid) + '/git/file?ref=' + encodeURIComponent(sha));
+              host.innerHTML = diffHTML(editing.code || '', d.code, 300);
+            } catch (err) {
+              host.innerHTML = '<div class="diff-box"><div class="dl skip">' + esc(err.message) + '</div></div>';
+            }
+            return;
+          }
+          if (rev) {
+            if (!confirm('把作品代码回滚到 ' + rev.dataset.cmrevert.slice(0, 7) + '？会留一条新的回滚提交，之后还能再回滚回来。')) return;
+            try {
+              await api('/api/games/' + encodeURIComponent(gid) + '/git/revert', { method: 'POST', body: { ref: rev.dataset.cmrevert } });
+              toast('已回滚', 'ok'); loadGit();
+            } catch (err) { toast(err.message, 'err'); }
+            return;
+          }
+          if (merge) {
+            if (!confirm('把 ' + gState.current + ' 合并进主线？作品代码会立刻换成这个分支的内容。')) return;
+            try {
+              await api('/api/games/' + encodeURIComponent(gid) + '/git/merge', { method: 'POST', body: { branch: gState.current } });
+              toast('已合并到主线', 'ok'); gState.current = 'main'; loadGit();
+            } catch (err) { toast(err.message, 'err'); }
+          }
+        });
+      }
+      const gr = $('gitRefresh');
+      if (gr) gr.addEventListener('click', loadGit);
+    }
   }
 
   /* ---------- 全局事件委托 ---------- */
