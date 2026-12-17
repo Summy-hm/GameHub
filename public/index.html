@@ -227,6 +227,9 @@
   .filter-row select{padding:11px 12px;border-radius:11px;background:rgba(0,0,0,.26);border:1px solid var(--line);
     color:#dfe6ff;font-size:13px;outline:none;cursor:pointer}
   .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .tag-presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .tag-presets .chip{font-size:11.5px;padding:4px 10px}
+  .tag-presets .chip.on{background:linear-gradient(135deg,#7c5cff,#4d8bff);color:#fff;border-color:transparent}
   .chip{padding:6px 12px;border-radius:999px;font-size:12px;cursor:pointer;color:#a9b4cf;
     background:rgba(255,255,255,.05);border:1px solid var(--line)}
   .chip:hover{color:#e2e9ff;border-color:var(--line-strong)}
@@ -564,6 +567,9 @@
 <script>
 (function () {
   'use strict';
+
+  const TAG_PRESETS = ['树', '增量', '放置', '挂机', '点击', '模拟', '挖矿', '修仙',
+    '太空', '像素', '多人', '手机', '英文', '联机', '肉鸽', '国产'];
 
   const state = {
     user: null,
@@ -1311,6 +1317,7 @@
             '<option value="rating">评分最高</option>' +
             '<option value="hot">近期热门</option>' +
             '<option value="favorite">收藏最多</option>' +
+            '<option value="views">最多浏览</option>' +
             '<option value="random">随机推荐</option>' +
           '</select>' +
           '<select id="statusSel">' + statuses.map((s) =>
@@ -2189,7 +2196,9 @@
               sts.map((s) => '<option value="' + esc(s) + '"' + (s === (g.status || '正式版') ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
           '</div>' +
           '<div class="f-row"><label><span>标签</span><span class="counter">空格分隔，最多 6 个，用于聚合同类作品</span></label>' +
-            '<input id="gTags" type="text" placeholder="像素 肉鸽 单机" value="' + esc(tags) + '" /></div>' +
+            '<input id="gTags" type="text" placeholder="像素 肉鸽 单机" value="' + esc(tags) + '" />' +
+            '<div class="tag-presets" id="tagPresets">' + TAG_PRESETS.map((t) =>
+              '<button class="chip tagchip" type="button" data-preset="' + esc(t) + '">#' + esc(t) + '</button>').join('') + '</div></div>' +
           '<div class="f-row"><label><span>游戏截图</span><span class="counter">最多 6 张，第一张作为封面</span></label>' +
             '<div class="shots" id="shotList"></div>' +
             '<label class="upload-box" for="shotInput"><b>＋ 上传截图</b><span>JPG / PNG / WEBP，单张不超过 1.8MB</span></label>' +
@@ -2774,6 +2783,32 @@
     setTab(entryTab);
 
     $('cancelBtn').addEventListener('click', () => { location.hash = editing ? '#/me' : '#/home'; });
+
+    const tagInput = $('gTags');
+    const tagPresets = $('tagPresets');
+    if (tagPresets && tagInput) {
+      tagPresets.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-preset]');
+        if (!b) return;
+        const list = tagInput.value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean);
+        const t = b.dataset.preset;
+        if (list.includes(t)) {
+          tagInput.value = list.filter((x) => x !== t).join(' ');
+          b.classList.remove('on');
+          return;
+        }
+        if (list.length >= 6) return toast('最多 6 个标签', 'err');
+        list.push(t);
+        tagInput.value = list.join(' ');
+        b.classList.add('on');
+      });
+      const syncPreset = () => {
+        const list = tagInput.value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean);
+        tagPresets.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('on', list.includes(b.dataset.preset)));
+      };
+      tagInput.addEventListener('input', syncPreset);
+      syncPreset();
+    }
 
     $('gameForm').addEventListener('submit', async (e) => {
       e.preventDefault();

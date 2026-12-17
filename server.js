@@ -20,7 +20,8 @@ const BLOB_DIR = path.join(DATA_DIR, 'blob');    // 代码工作台上传的文�
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
-const CATEGORIES = ['动作', '射击', '角色扮演', '策略', '增量游戏', '休闲', '冒险', '模拟', '竞速', '解谜', '体育', '其他'];
+const CATEGORIES = ['增量游戏', '模组树', '放置挂机', '联机放置', '点击放置', '模拟经营', '模拟', '挖矿', '修仙',
+  '太空', '动作', '射击', '角色扮演', '策略', '休闲', '冒险', '竞速', '解谜', '体育', '英文游戏', '其他'];
 const STATUSES = ['正式版', '试玩版', '开发中', '已停更'];
 const MAX_SCREENSHOTS = 6;
 const MAX_TAGS = 6;
@@ -779,6 +780,8 @@ function sortGames(list, sort, viewer) {
     arr.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
   } else if (sort === 'favorite') {
     arr.sort((a, b) => (b.favorites || []).length - (a.favorites || []).length);
+  } else if (sort === 'views') {
+    arr.sort((a, b) => (b.views || 0) - (a.views || 0));
   } else if (sort === 'random') {
     const seed = Math.floor(now() / 36e5);
     arr.sort((a, b) => {
