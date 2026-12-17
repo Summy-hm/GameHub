@@ -283,6 +283,9 @@
   .card-ver .ci{font-size:10.5px;padding:2px 7px;border-radius:6px;
     background:rgba(61,220,151,.12);color:#3ddc97;border:1px solid rgba(61,220,151,.3)}
   .card-ver .ci.bad{background:rgba(255,143,164,.12);color:#ff8fa4;border-color:rgba(255,143,164,.3)}
+  .form-err{margin:0 0 10px;font-size:12px;color:#ff8fa4;min-height:0}
+  .form-err:empty{display:none}
+  .token-once .mini{margin-top:2px}
   .link-btn{background:none;border:0;color:#9aa6c4;font-size:12px;cursor:pointer;padding:12px 0 2px;
     text-decoration:underline;text-underline-offset:3px;width:100%}
   .link-btn:hover{color:#c8b8ff}
@@ -1840,6 +1843,16 @@
   }
 
   /* ---------- 隐私：访问令牌 / 修复代码 ---------- */
+  let pvOnce = '';   // 一次性结果（令牌 / 修复代码）：留在页面顶部，直到刷新或离开
+
+  function pvBlock(label, value) {
+    return '<div class="token-once">' +
+      '<div class="once-label">' + esc(label) + '</div>' +
+      '<div class="once-value mono">' + esc(value) + '</div>' +
+      '<button class="mini" data-copy="' + esc(value) + '" type="button">复制</button>' +
+    '</div>';
+  }
+
   async function renderPrivacy(box) {
     box.innerHTML = '<div class="empty"><p>正在读取令牌…</p></div>';
     let data;
@@ -1863,61 +1876,65 @@
       '<div class="pane-card">' +
         '<h3>访问令牌</h3>' +
         '<p class="hint">令牌用于外部脚本读写你的作品（<code>Authorization: Bearer &lt;token&gt;</code>）。' +
-          '令牌只在创建时显示一次，之后只能撤销重建。</p>' +
+          '<b style="color:#ffcc66">创建后明文就显示在下面这张卡里，先点「复制」保存</b>；' +
+          '离开这个页面后就看不到了，只能撤销后重建。</p>' +
         '<div class="token-form">' +
           '<input id="tkName" type="text" maxlength="40" placeholder="令牌名称，例如 我的构建脚本" />' +
           '<input id="tkPass" type="password" placeholder="' + (data.hasPassword ? '账号密码（验证身份）' : '这个账号还没密码，先设一个（至少 6 位）') + '" autocomplete="current-password" />' +
           '<button class="btn btn-primary" id="tkCreate" type="button">创建令牌</button>' +
         '</div>' +
-        '<div id="tkResult"></div>' +
+        '<p class="form-err" id="tkErr"></p>' +
+        '<div id="tkResult">' + pvOnce + '</div>' +
         ((data.tokens || []).length
           ? '<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>前缀</th><th>创建</th><th>最近使用</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="hint">还没有令牌。创建一个就能用 API 拉取、载入作品代码。</p>') +
       '</div>' +
       '<div class="pane-card">' +
         '<h3>修复代码</h3>' +
-        '<p class="hint">创建第一个令牌时会同时生成一串修复代码。忘了密码时，用它就能重置密码（重置后旧令牌全部失效）。' +
-          (data.hasRecovery ? ' 当前账号已有修复代码。' : ' <b style="color:#ffcc66">当前还没有修复代码。</b>') + '</p>' +
+        '<p class="hint">创建第一个令牌时会同时生成一串修复代码，它同样会出现在上面那张卡里。' +
+          '忘了密码时，用它就能重置密码（重置后旧令牌全部失效）。' +
+          (data.hasRecovery ? ' 当前账号已有修复代码；忘了可以在下面重新生成一串。' : ' <b style="color:#ffcc66">当前还没有修复代码。</b>') + '</p>' +
         '<div class="token-form">' +
           '<input id="rcPass" type="password" placeholder="账号密码（重新生成时验证）" autocomplete="current-password" />' +
           '<button class="btn btn-ghost" id="rcGen" type="button">重新生成修复代码</button>' +
         '</div>' +
-        '<div id="rcResult"></div>' +
+        '<p class="form-err" id="rcErr"></p>' +
       '</div>' +
       '<div class="pane-card">' +
         '<h3>怎么用</h3>' +
         '<pre class="api-code"># 读取作品与源码\ncurl -H "Authorization: Bearer ghp_xxx" \\\n  https://gamehub-10g3r3iy.maozi.io/api/games/&lt;作品ID&gt;/source\n\n# 载入新代码\ncurl -X PUT -H "Authorization: Bearer ghp_xxx" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"code":"&lt;!doctype html&gt;…","version":"v1.0.5"}\' \\\n  https://gamehub-10g3r3iy.maozi.io/api/games/&lt;作品ID&gt;/source\n\n# 用 git 拉取 / 推送（账号名 + 令牌当密码）\ngit clone https://gamehub-10g3r3iy.maozi.io/git/&lt;作品ID&gt;.git\ngit push https://&lt;用户名&gt;:&lt;令牌&gt;@gamehub-10g3r3iy.maozi.io/git/&lt;作品ID&gt;.git HEAD:main</pre>' +
       '</div>';
 
+    box.querySelectorAll('[data-copy]').forEach((b) => {
+      b.addEventListener('click', () => copyText(b.dataset.copy));
+    });
+
     $('tkCreate').addEventListener('click', async () => {
       const name = $('tkName').value.trim();
       const password = $('tkPass').value;
-      if (!password) return toast('请输入账号密码', 'err');
+      const errBox = $('tkErr');
+      errBox.textContent = '';
+      if (!data.hasPassword && password.length < 6) {
+        errBox.textContent = '这个账号还没密码，先输一个至少 6 位的密码当账号密码';
+        return;
+      }
+      if (!password) {
+        errBox.textContent = '请先输入账号密码（用来确认是你本人）';
+        return;
+      }
       const btn = $('tkCreate');
       btn.disabled = true;
       btn.textContent = '创建中…';
       try {
         const res = await api('/api/account/tokens', { method: 'POST', body: { name, password } });
-        $('tkResult').innerHTML =
-          '<div class="token-once">' +
-            '<div class="once-label">令牌（只显示这一次，复制保存好）</div>' +
-            '<div class="once-value mono" id="onceToken">' + esc(res.token) + '</div>' +
-            '<button class="mini" id="copyTok" type="button">复制令牌</button>' +
-            (res.recovery
-              ? '<div class="once-label" style="margin-top:12px">修复代码（忘记密码时用，同样只显示这一次）</div>' +
-                '<div class="once-value mono" id="onceRec">' + esc(res.recovery) + '</div>' +
-                '<button class="mini" id="copyRec" type="button">复制修复代码</button>'
-              : '') +
-          '</div>';
-        $('copyTok').addEventListener('click', () => { copyText($('onceToken').textContent); });
-        if ($('copyRec')) $('copyRec').addEventListener('click', () => { copyText($('onceRec').textContent); });
-        $('tkName').value = '';
-        $('tkPass').value = '';
-        toast('令牌已创建');
-        renderPrivacy(box);
+        let block = pvBlock('新令牌「' + (res.name || name || '未命名') + '」· 先复制，离开页面就看不到了', res.token);
+        if (res.recovery) block += pvBlock('修复代码 · 忘记密码时用它重置，同样先保存', res.recovery);
+        pvOnce = block + pvOnce;
+        await renderPrivacy(box);
+        toast('令牌已创建，记得复制');
       } catch (err) {
+        errBox.textContent = err.message || '创建失败';
         toast(err.message || '创建失败', 'err');
-      } finally {
         btn.disabled = false;
         btn.textContent = '创建令牌';
       }
@@ -1929,7 +1946,7 @@
         try {
           await api('/api/account/tokens/' + b.dataset.tokenDel, { method: 'DELETE' });
           toast('已撤销');
-          renderPrivacy(box);
+          await renderPrivacy(box);
         } catch (err) {
           toast(err.message, 'err');
         }
@@ -1938,25 +1955,55 @@
 
     $('rcGen').addEventListener('click', async () => {
       const password = $('rcPass').value;
+      const errBox = $('rcErr');
+      errBox.textContent = '';
+      if (!password && data.hasPassword) {
+        errBox.textContent = '请输入账号密码再生成';
+        return;
+      }
       try {
         const res = await api('/api/account/recovery', { method: 'POST', body: { password } });
-        $('rcResult').innerHTML =
-          '<div class="token-once"><div class="once-label">新的修复代码（旧的已失效）</div>' +
-            '<div class="once-value mono" id="onceRec2">' + esc(res.recovery) + '</div>' +
-            '<button class="mini" id="copyRec2" type="button">复制</button></div>';
-        $('copyRec2').addEventListener('click', () => copyText($('onceRec2').textContent));
+        pvOnce = pvBlock('新的修复代码（旧的已失效）· 先复制保存', res.recovery) + pvOnce;
+        await renderPrivacy(box);
         toast('修复代码已重新生成');
       } catch (err) {
+        errBox.textContent = err.message;
         toast(err.message, 'err');
       }
     });
   }
 
-  function copyText(t) {
+  function legacyCopy(t) {
     try {
-      navigator.clipboard.writeText(t).then(() => toast('已复制'), () => toast('复制失败，手动选中吧', 'err'));
+      const ta = document.createElement('textarea');
+      ta.value = t;
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
     } catch (e) {
-      toast('复制失败，手动选中吧', 'err');
+      return false;
+    }
+  }
+
+  function copyText(t) {
+    const done = () => toast('已复制');
+    const fail = () => toast('复制失败，手动选中吧', 'err');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(t).then(done, () => (legacyCopy(t) ? done() : fail()));
+      } else if (!legacyCopy(t)) {
+        fail();
+      } else {
+        done();
+      }
+    } catch (e) {
+      if (legacyCopy(t)) done(); else fail();
     }
   }
 
