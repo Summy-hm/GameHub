@@ -290,6 +290,26 @@
   .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .card .badge.code-badge{left:auto;right:10px;background:rgba(124,92,255,.85);color:#fff;
     border:1px solid rgba(168,152,255,.5);font-family:ui-monospace,Menlo,monospace;font-size:10px}
+  /* 发布页一级标签：整页切换 */
+  .pub-tabs{max-width:860px;margin:0 auto 16px;display:flex;gap:4px;border-bottom:1px solid var(--line)}
+  .pub-tabs button{flex:0 0 auto;padding:11px 20px;font-size:13.5px;cursor:pointer;background:none;border:0;
+    border-bottom:2px solid transparent;color:#8e9ab8;transition:.16s;margin-bottom:-1px}
+  .pub-tabs button:hover{color:#d8d1ff}
+  .pub-tabs button.on{color:#fff;border-bottom-color:#7c5cff;text-shadow:0 0 18px rgba(124,92,255,.6)}
+  .pub-pane{animation:paneIn .22s ease}
+  .form-card.pub-pane{max-width:860px}
+  .pub-actions{max-width:860px;margin-left:auto;margin-right:auto}
+  @keyframes paneIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .pub-note{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;
+    margin:0 0 14px;padding:9px 12px;border-radius:12px;font-size:12px;color:#9aa6c4;
+    background:rgba(124,92,255,.08);border:1px solid rgba(124,92,255,.22)}
+  .pub-note .mini{cursor:pointer;padding:5px 10px;font-size:11.5px}
+  #codePane .ide{min-height:clamp(340px,calc(100vh - 440px),700px)}
+  #codePane .ide-tree{max-height:none}
+  @media (max-width:760px){ #codePane .ide-tree{max-height:170px} }
+  @media (max-width:760px){
+    .pub-tabs button{padding:10px 13px;font-size:12.5px;flex:1}
+  }
   .entry-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
   .entry-tabs button{padding:8px 14px;border-radius:10px;cursor:pointer;font-size:12.5px;
     border:1px solid var(--line);background:rgba(255,255,255,.03);color:#b6c1da;transition:.16s}
@@ -2152,8 +2172,12 @@
       '<div class="page-head"><div><h2>' + (editing ? '编辑作品' : '发布作品') + '</h2>' +
         '<p>' + (editing ? '保存后会记录一次更新，收藏了它的人会收到通知。' : '填基本信息，加个入口就能上线；也可以直接在浏览器里写代码做游戏。') + '</p></div></div>' +
       '<div id="adminHint" class="hint-banner">正在检查管理员是否在线…</div>' +
-      '<div class="form-card">' +
-        '<form id="gameForm" novalidate>' +
+      '<div class="pub-tabs" id="entryTabs">' +
+        '<button type="button" data-tab="link">🔗 链接 / 上传文件</button>' +
+        '<button type="button" data-tab="code">&lt;/&gt; 在线写代码</button>' +
+      '</div>' +
+      '<form id="gameForm" novalidate>' +
+        '<div class="form-card pub-pane" id="linkPane">' +
           '<div class="f-row"><label for="gTitle"><span>游戏名<span class="req">*</span></span><span class="counter" id="titleCount">0/40</span></label>' +
             '<input id="gTitle" type="text" maxlength="40" placeholder="例如：星际余烬" value="' + esc(g.title || '') + '" /></div>' +
           '<div class="f-row"><label for="gIntro"><span>简介<span class="req">*</span></span><span class="counter" id="introCount">0/500</span></label>' +
@@ -2172,57 +2196,53 @@
             '<input id="shotInput" type="file" accept="image/*" multiple hidden /></div>' +
           '<div class="f-row"><label for="gVideo"><span>视频链接</span><span class="counter">选填</span></label>' +
             '<input id="gVideo" type="url" placeholder="https://… 演示或宣传视频" value="' + esc(g.videoUrl || '') + '" /></div>' +
-          '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">外部链接、上传的文件，或者在线写代码</span></label>' +
-            '<div class="entry-tabs" id="entryTabs">' +
-              '<button type="button" data-tab="link">🔗 链接 / 上传文件</button>' +
-              '<button type="button" data-tab="code">&lt;/&gt; 在线写代码</button>' +
-            '</div>' +
-            '<div id="linkPane">' +
-              '<div id="urlRows">' + urls.map((u) => urlRowHTML(u)).join('') + '</div>' +
-              '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button>' +
-              '<p class="counter" style="margin:8px 0 0">填网址，或点「上传文件」把 HTML / 图片 / 音频传到服务器，用它的直链当入口，所有人打开都是同一个文件；填好可以点「预览」先看一眼。</p>' +
-            '</div>' +
-            '<div id="codePane" style="display:none">' +
-              '<div class="ide">' +
-                '<div class="ide-side">' +
-                  '<div class="ide-side-head"><b>文件树</b>' +
-                    '<button class="mini" id="ideNewFile" type="button">＋文件</button>' +
-                    '<button class="mini" id="ideNewDir" type="button">＋文件夹</button>' +
-                  '</div>' +
-                  '<div class="ide-tree" id="ideTree"></div>' +
-                  '<div class="ide-side-foot">' +
-                    '<label class="mini" for="ideImport">📄 导入文件</label>' +
-                    '<label class="mini" for="ideImportDir">📁 导入文件夹</label>' +
-                  '</div>' +
-                  '<input id="ideImport" type="file" multiple hidden />' +
-                  '<input id="ideImportDir" type="file" webkitdirectory multiple hidden />' +
-                '</div>' +
-                '<div class="ide-main">' +
-                  '<div class="ide-head"><span id="ideActive">还没有文件</span>' +
-                    '<span class="counter" id="codeInfo">0 行 · 0.0 KB</span></div>' +
-                  '<textarea id="gCode" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="点左边「＋文件」新建，或导入本地文件 / 文件夹，也可以直接选一个模板开始。"></textarea>' +
-                  '<div class="ide-foot">' +
-                    '<select id="codeTpl">' +
-                      '<option value="">选择模板…</option>' +
-                      '<option value="basic">基础 HTML 模板</option>' +
-                      '<option value="clicker">增量点击器（带升级）</option>' +
-                      '<option value="breakout">Canvas 打砖块</option>' +
-                    '</select>' +
-                    '<button class="mini" id="codeRun" type="button">▶ 预览</button>' +
-                    '<button class="mini" id="codeFull" type="button">⛶ 新窗口</button>' +
-                    '<button class="btn btn-primary ide-up" id="codeUpload" type="button">⬆ 上传到 GameHub</button>' +
-                  '</div>' +
-                  '<p class="counter" style="margin:8px 0 0">选中一个文件或文件夹后上传，会自动切到「网址」页并把入口填好，形如 <b>/blob/8位ID.后缀</b>。上传文件夹时以 index.html 为入口，里面的相对引用会自动换成直链。</p>' +
-                '</div>' +
-              '</div>' +
-            '</div>' +
+          '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">直接填网址，或把文件传到服务器用它的直链</span></label>' +
+            '<div id="urlRows">' + urls.map((u) => urlRowHTML(u)).join('') + '</div>' +
+            '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button>' +
+            '<p class="counter" style="margin:8px 0 0">填网址，或点「上传文件」把 HTML / 图片 / 音频传到服务器，用它的直链当入口，所有人打开都是同一个文件；填好可以点「预览」先看一眼。</p>' +
             '<input id="entryFile" type="file" hidden accept=".html,.htm,.js,.css,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.txt,.md,.mp3,.ogg,.wav,.mp4,.webm,.glb,.gltf,.wasm,.zip,.ico" /></div>' +
-          '<div class="form-actions">' +
-            '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
-            '<button class="btn btn-primary" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
+        '</div>' +
+        '<div class="form-card pub-pane" id="codePane" style="display:none">' +
+          '<div class="pub-note"><span>代码页只管文件：作品名、简介、分类这些在「链接 / 上传文件」页填，两页都能提交。</span>' +
+            '<button class="mini" id="codeToInfo" type="button">← 去填作品信息</button></div>' +
+          '<div class="ide">' +
+            '<div class="ide-side">' +
+              '<div class="ide-side-head"><b>文件树</b>' +
+                '<button class="mini" id="ideNewFile" type="button">＋文件</button>' +
+                '<button class="mini" id="ideNewDir" type="button">＋文件夹</button>' +
+              '</div>' +
+              '<div class="ide-tree" id="ideTree"></div>' +
+              '<div class="ide-side-foot">' +
+                '<label class="mini" for="ideImport">📄 导入文件</label>' +
+                '<label class="mini" for="ideImportDir">📁 导入文件夹</label>' +
+              '</div>' +
+              '<input id="ideImport" type="file" multiple hidden />' +
+              '<input id="ideImportDir" type="file" webkitdirectory multiple hidden />' +
+            '</div>' +
+            '<div class="ide-main">' +
+              '<div class="ide-head"><span id="ideActive">还没有文件</span>' +
+                '<span class="counter" id="codeInfo">0 行 · 0.0 KB</span></div>' +
+              '<textarea id="gCode" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="点左边「＋文件」新建，或导入本地文件 / 文件夹，也可以直接选一个模板开始。"></textarea>' +
+              '<div class="ide-foot">' +
+                '<select id="codeTpl">' +
+                  '<option value="">选择模板…</option>' +
+                  '<option value="basic">基础 HTML 模板</option>' +
+                  '<option value="clicker">增量点击器（带升级）</option>' +
+                  '<option value="breakout">Canvas 打砖块</option>' +
+                '</select>' +
+                '<button class="mini" id="codeRun" type="button">▶ 预览</button>' +
+                '<button class="mini" id="codeFull" type="button">⛶ 新窗口</button>' +
+                '<button class="btn btn-primary ide-up" id="codeUpload" type="button">⬆ 上传到 GameHub</button>' +
+              '</div>' +
+              '<p class="counter" style="margin:8px 0 0">选中一个文件或文件夹后上传，会自动切到「网址」页并把入口填好，形如 <b>/blob/8位ID.后缀</b>。上传文件夹时以 index.html 为入口，里面的相对引用会自动换成直链。</p>' +
+            '</div>' +
           '</div>' +
-        '</form>' +
-      '</div>';
+        '</div>' +
+        '<div class="form-actions pub-actions">' +
+          '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
+          '<button class="btn btn-primary" id="saveBtn" type="submit">' + (editing ? '保存修改' : '确认发布') + '</button>' +
+        '</div>' +
+      '</form>';
 
     (async function checkAdminOnline() {
       const box = $('adminHint');
@@ -2326,6 +2346,12 @@
 
     page.querySelectorAll('#entryTabs button').forEach((b) => {
       b.addEventListener('click', () => setTab(b.dataset.tab));
+    });
+    const codeToInfo = $('codeToInfo');
+    if (codeToInfo) codeToInfo.addEventListener('click', () => {
+      setTab('link');
+      const t = $('gTitle');
+      if (t) { t.focus(); t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     });
 
     /* ---- 外链行 ---- */
@@ -2765,8 +2791,8 @@
         url: row.querySelector('[data-role="url"]').value.trim()
       })).filter((u) => u.url && !isInner(u.url));
 
-      if (!title) return toast('请填写游戏名', 'err');
-      if (!intro) return toast('请填写简介', 'err');
+      if (!title) { if (entryTab === 'code') setTab('link'); return toast('请填写游戏名', 'err'); }
+      if (!intro) { if (entryTab === 'code') setTab('link'); return toast('请填写简介', 'err'); }
       if (!urlList.length && !code.trim()) {
         return toast(uploaded || tree.some((f) => !f.dir)
           ? '先点「⬆ 上传到 GameHub」把文件传上去，或回「网址」页填一个入口'
