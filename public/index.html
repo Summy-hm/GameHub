@@ -277,6 +277,47 @@
   table.data td.num{text-align:right;font-variant-numeric:tabular-nums}
   .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}
 
+  .card-ver{display:flex;align-items:center;gap:6px;margin:-2px 0 9px;flex-wrap:wrap}
+  .card-ver .ver{font-size:11px;padding:2px 7px;border-radius:6px;font-family:ui-monospace,Menlo,monospace;
+    color:#c8d2ea;background:rgba(255,255,255,.07);border:1px solid var(--line)}
+  .card-ver .ci{font-size:10.5px;padding:2px 7px;border-radius:6px;
+    background:rgba(61,220,151,.12);color:#3ddc97;border:1px solid rgba(61,220,151,.3)}
+  .card-ver .ci.bad{background:rgba(255,143,164,.12);color:#ff8fa4;border-color:rgba(255,143,164,.3)}
+  .link-btn{background:none;border:0;color:#9aa6c4;font-size:12px;cursor:pointer;padding:12px 0 2px;
+    text-decoration:underline;text-underline-offset:3px;width:100%}
+  .link-btn:hover{color:#c8b8ff}
+  .reset-box{margin-top:16px;padding-top:6px;border-top:1px solid var(--line)}
+  .reset-box .hint{color:var(--muted);font-size:12px;line-height:1.7;margin:12px 0 14px}
+  /* 隐私 / 组织 */
+  .pane-card{max-width:860px;margin:0 auto 16px;padding:22px 24px;border-radius:18px;
+    border:1px solid var(--line);background:linear-gradient(170deg,rgba(255,255,255,.05),rgba(255,255,255,.018))}
+  .pane-card h3{margin:0 0 8px;font-size:16px}
+  .pane-card .hint{color:var(--muted);font-size:12.5px;line-height:1.75;margin:0 0 14px}
+  .pane-card code{font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:rgba(255,255,255,.07);
+    padding:1px 5px;border-radius:5px;color:#c8d2ea}
+  .mono{font-family:ui-monospace,Menlo,monospace}
+  .token-form{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+  .token-form input,.token-form select{flex:1 1 200px;min-width:0;padding:10px 12px;border-radius:11px;font-size:13px;
+    background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text);outline:none}
+  .token-form input:focus{border-color:rgba(124,92,255,.7)}
+  .token-once{margin:4px 0 16px;padding:14px 16px;border-radius:14px;
+    background:rgba(124,92,255,.1);border:1px solid rgba(124,92,255,.32)}
+  .once-label{font-size:11.5px;color:#a9b4cf;margin-bottom:7px}
+  .once-value{font-size:13px;color:#eaf0ff;word-break:break-all;margin-bottom:8px;
+    background:rgba(0,0,0,.28);padding:9px 11px;border-radius:9px}
+  .api-code{margin:0;padding:14px 16px;border-radius:12px;overflow:auto;font-size:11.5px;line-height:1.85;
+    background:rgba(0,0,0,.32);border:1px solid var(--line);color:#b9c6e2;font-family:ui-monospace,Menlo,monospace}
+  .org-list{display:flex;flex-direction:column;gap:10px}
+  .org-card{display:flex;align-items:center;gap:12px;padding:13px 15px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.03);transition:.16s;color:inherit}
+  .org-card:hover{border-color:rgba(124,92,255,.45);background:rgba(124,92,255,.08)}
+  .org-avatar{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:17px;font-weight:600;
+    background:linear-gradient(135deg,#7c5cff,#4d8bff);color:#fff;flex:0 0 40px}
+  .org-info{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .org-info b{font-size:14px}
+  .org-info span{font-size:11.5px;color:var(--muted)}
+  .org-go{margin-left:auto;font-size:12px;color:#9aa6c4}
+  .mini.danger{color:#ff8fa4;border-color:rgba(255,143,164,.35)}
   /* 表单 */
   .form-card{max-width:760px;margin:0 auto;padding:28px;border-radius:22px;border:1px solid var(--line);
     background:linear-gradient(170deg,rgba(255,255,255,.055),rgba(255,255,255,.02));box-shadow:0 20px 50px rgba(0,0,0,.4)}
@@ -506,7 +547,19 @@
           <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
         </div>
         <button class="btn btn-primary" id="authSubmit" type="submit" style="width:100%;padding:13px">进入 GameHub</button>
+        <button class="link-btn" id="forgotBtn" type="button">忘记密码？用修复代码重置</button>
       </form>
+      <div class="reset-box hidden" id="resetBox">
+        <p class="hint">输入账号名、创建令牌时给你的修复代码，以及新密码。</p>
+        <div class="field"><label for="rsUser">账号名</label>
+          <input id="rsUser" type="text" maxlength="20" placeholder="你的账号名" /></div>
+        <div class="field"><label for="rsCode">修复代码</label>
+          <input id="rsCode" type="text" placeholder="形如 B114-D5C2-1CA3-BA6B" autocomplete="off" spellcheck="false" /></div>
+        <div class="field"><label for="rsPass">新密码</label>
+          <input id="rsPass" type="password" maxlength="64" placeholder="至少 6 位" autocomplete="new-password" /></div>
+        <button class="btn btn-primary" id="rsSubmit" type="button" style="width:100%;padding:12px">重置密码</button>
+        <button class="link-btn" id="rsCancel" type="button">返回登录</button>
+      </div>
       <div class="switch-tip"><span id="switchText">还没有账号？</span><button id="switchBtn" type="button">立即注册</button></div>
 
       <div class="auth-split"><span>或用其他方式</span></div>
@@ -749,6 +802,12 @@
       '<div class="card-body">' +
         '<h4><a href="/play.html?id=' + g.id + '">' + esc(g.title) + '</a></h4>' +
         '<div class="by">by <a href="#/u/' + ((g.owner && g.owner.id) || '') + '">' + esc((g.owner && g.owner.name) || '未知作者') + '</a> · ' + ago(g.updatedAt) + '</div>' +
+        ((g.version || g.ci)
+          ? '<div class="card-ver">' +
+              (g.version ? '<span class="ver">' + esc(g.version) + '</span>' : '') +
+              (g.ci ? '<span class="ci ' + (g.ci.status === 'pass' ? 'ok' : 'bad') + '">CI ' + (g.ci.status === 'pass' ? '通过' : '失败') + ' ' + g.ci.pass + '/' + g.ci.total + '</span>' : '') +
+            '</div>'
+          : '') +
         '<p class="intro">' + esc(g.intro) + '</p>' +
         (tags ? '<div class="tags">' + tags + '</div>' : '') +
         '<div class="meta-row">' + ratingHTML(g) +
@@ -904,6 +963,40 @@
       btn.textContent = state.authMode === 'login' ? '进入 GameHub' : '注册并进入';
     }
   });
+
+  const forgotBtn = document.getElementById('forgotBtn');
+  if (forgotBtn) {
+    forgotBtn.addEventListener('click', () => {
+      document.getElementById('authForm').classList.add('hidden');
+      document.getElementById('resetBox').classList.remove('hidden');
+    });
+    document.getElementById('rsCancel').addEventListener('click', () => {
+      document.getElementById('resetBox').classList.add('hidden');
+      document.getElementById('authForm').classList.remove('hidden');
+    });
+    document.getElementById('rsSubmit').addEventListener('click', async () => {
+      const username = document.getElementById('rsUser').value.trim();
+      const recoveryCode = document.getElementById('rsCode').value.trim();
+      const newPassword = document.getElementById('rsPass').value;
+      if (!username || !recoveryCode || !newPassword) return toast('三项都要填', 'err');
+      try {
+        const r = await fetch('/api/account/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, recoveryCode, newPassword })
+        });
+        const d = await r.json();
+        if (!d.ok) throw new Error(d.message || '重置失败');
+        toast('密码已重置，请用新密码登录');
+        document.getElementById('resetBox').classList.add('hidden');
+        document.getElementById('authForm').classList.remove('hidden');
+        document.getElementById('username').value = username;
+        document.getElementById('password').value = '';
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  }
 
   function backToLogin(message) {
     state.user = null;
@@ -1239,6 +1332,7 @@
       setActiveNav('new');
       return openEdit(parts[1]);
     }
+    if (parts[0] === 'org' && parts[1]) return renderOrg(parts[1]);
     if (parts[0] === 'u' && parts[1]) return renderAuthor(parts[1]);
     if (parts[0] === 'notifications') return renderNotifications();
     if (parts[0] === 'admin') {
@@ -1533,7 +1627,7 @@
             const secWord = 'AppSecret';
             return '<div class="cfg-row" data-cfg="' + key + '">' +
               '<input type="text" data-role="id" placeholder="' + (info.label || key) + ' ' + idWord + '" />' +
-              '<input type="password" data-role="secret" placeholder="' + secWord + '（留空表示不修改）" />' +
+              '<input type="text" data-role="secret" autocomplete="off" spellcheck="false" placeholder="' + secWord + '（留空表示不修改，明文方便核对）" />' +
               '<button class="mini" data-save type="button">保存</button></div>';
           }).join('') +
         '</div>'
@@ -1686,6 +1780,8 @@
           '<a href="#/me?tab=games" class="' + (tab === 'games' ? 'active' : '') + '">我的作品</a>' +
           '<a href="#/me?tab=favs" class="' + (tab === 'favs' ? 'active' : '') + '">我的收藏</a>' +
           '<a href="#/me?tab=stats" class="' + (tab === 'stats' ? 'active' : '') + '">数据看板</a>' +
+          '<a href="#/me?tab=orgs" class="' + (tab === 'orgs' ? 'active' : '') + '">组织</a>' +
+          '<a href="#/me?tab=privacy" class="' + (tab === 'privacy' ? 'active' : '') + '">隐私</a>' +
           '<a href="#/u/' + me.user.id + '" class="' + (tab === 'author' ? 'active' : '') + '">我的主页</a>' +
         '</div>' +
         '<div id="meBox"></div>';
@@ -1700,6 +1796,10 @@
           '<div class="empty"><div class="icon">★</div><h3>还没有收藏</h3><p>在作品卡片上点星标就能收藏，作者更新时会通知你。</p><a class="btn btn-primary" href="#/browse">去逛逛</a></div>';
         const fan = document.querySelector('#statFav b');
         if (fan) fan.textContent = data.total;
+      } else if (tab === 'privacy') {
+        await renderPrivacy(box);
+      } else if (tab === 'orgs') {
+        await renderOrgs(box);
       } else if (tab === 'stats') {
         const s = await api('/api/me/stats');
         const t = s.totals;
@@ -1736,6 +1836,248 @@
       if (err.status === 401) return backToLogin('请先登录');
       page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
     }
+  }
+
+  /* ---------- 隐私：访问令牌 / 修复代码 ---------- */
+  async function renderPrivacy(box) {
+    box.innerHTML = '<div class="empty"><p>正在读取令牌…</p></div>';
+    let data;
+    try {
+      data = await api('/api/account/tokens');
+    } catch (err) {
+      box.innerHTML = '<div class="pane-card"><p class="hint">' + esc(err.message) + '</p></div>';
+      return;
+    }
+
+    const rows = (data.tokens || []).map((t) =>
+      '<tr>' +
+        '<td><b>' + esc(t.name) + '</b></td>' +
+        '<td class="mono">' + esc(t.prefix) + '</td>' +
+        '<td>' + (t.createdAt ? fmtDate(t.createdAt) : '—') + '</td>' +
+        '<td>' + (t.lastUsedAt ? ago(t.lastUsedAt) : '从未使用') + '</td>' +
+        '<td><button class="mini danger" data-token-del="' + t.id + '" type="button">撤销</button></td>' +
+      '</tr>').join('');
+
+    box.innerHTML =
+      '<div class="pane-card">' +
+        '<h3>访问令牌</h3>' +
+        '<p class="hint">令牌用于外部脚本读写你的作品（<code>Authorization: Bearer &lt;token&gt;</code>）。' +
+          '令牌只在创建时显示一次，之后只能撤销重建。</p>' +
+        '<div class="token-form">' +
+          '<input id="tkName" type="text" maxlength="40" placeholder="令牌名称，例如 我的构建脚本" />' +
+          '<input id="tkPass" type="password" placeholder="' + (data.hasPassword ? '账号密码（验证身份）' : '这个账号还没密码，先设一个（至少 6 位）') + '" autocomplete="current-password" />' +
+          '<button class="btn btn-primary" id="tkCreate" type="button">创建令牌</button>' +
+        '</div>' +
+        '<div id="tkResult"></div>' +
+        ((data.tokens || []).length
+          ? '<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>前缀</th><th>创建</th><th>最近使用</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<p class="hint">还没有令牌。创建一个就能用 API 拉取、载入作品代码。</p>') +
+      '</div>' +
+      '<div class="pane-card">' +
+        '<h3>修复代码</h3>' +
+        '<p class="hint">创建第一个令牌时会同时生成一串修复代码。忘了密码时，用它就能重置密码（重置后旧令牌全部失效）。' +
+          (data.hasRecovery ? ' 当前账号已有修复代码。' : ' <b style="color:#ffcc66">当前还没有修复代码。</b>') + '</p>' +
+        '<div class="token-form">' +
+          '<input id="rcPass" type="password" placeholder="账号密码（重新生成时验证）" autocomplete="current-password" />' +
+          '<button class="btn btn-ghost" id="rcGen" type="button">重新生成修复代码</button>' +
+        '</div>' +
+        '<div id="rcResult"></div>' +
+      '</div>' +
+      '<div class="pane-card">' +
+        '<h3>怎么用</h3>' +
+        '<pre class="api-code"># 读取作品与源码\ncurl -H "Authorization: Bearer ghp_xxx" \\\n  https://gamehub-10g3r3iy.maozi.io/api/games/&lt;作品ID&gt;/source\n\n# 载入新代码\ncurl -X PUT -H "Authorization: Bearer ghp_xxx" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"code":"&lt;!doctype html&gt;…","version":"v1.0.5"}\' \\\n  https://gamehub-10g3r3iy.maozi.io/api/games/&lt;作品ID&gt;/source\n\n# 用 git 拉取 / 推送（账号名 + 令牌当密码）\ngit clone https://gamehub-10g3r3iy.maozi.io/git/&lt;作品ID&gt;.git\ngit push https://&lt;用户名&gt;:&lt;令牌&gt;@gamehub-10g3r3iy.maozi.io/git/&lt;作品ID&gt;.git HEAD:main</pre>' +
+      '</div>';
+
+    $('tkCreate').addEventListener('click', async () => {
+      const name = $('tkName').value.trim();
+      const password = $('tkPass').value;
+      if (!password) return toast('请输入账号密码', 'err');
+      const btn = $('tkCreate');
+      btn.disabled = true;
+      btn.textContent = '创建中…';
+      try {
+        const res = await api('/api/account/tokens', { method: 'POST', body: { name, password } });
+        $('tkResult').innerHTML =
+          '<div class="token-once">' +
+            '<div class="once-label">令牌（只显示这一次，复制保存好）</div>' +
+            '<div class="once-value mono" id="onceToken">' + esc(res.token) + '</div>' +
+            '<button class="mini" id="copyTok" type="button">复制令牌</button>' +
+            (res.recovery
+              ? '<div class="once-label" style="margin-top:12px">修复代码（忘记密码时用，同样只显示这一次）</div>' +
+                '<div class="once-value mono" id="onceRec">' + esc(res.recovery) + '</div>' +
+                '<button class="mini" id="copyRec" type="button">复制修复代码</button>'
+              : '') +
+          '</div>';
+        $('copyTok').addEventListener('click', () => { copyText($('onceToken').textContent); });
+        if ($('copyRec')) $('copyRec').addEventListener('click', () => { copyText($('onceRec').textContent); });
+        $('tkName').value = '';
+        $('tkPass').value = '';
+        toast('令牌已创建');
+        renderPrivacy(box);
+      } catch (err) {
+        toast(err.message || '创建失败', 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '创建令牌';
+      }
+    });
+
+    box.querySelectorAll('[data-token-del]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        if (!confirm('撤销这个令牌？用它写的脚本会立刻失效。')) return;
+        try {
+          await api('/api/account/tokens/' + b.dataset.tokenDel, { method: 'DELETE' });
+          toast('已撤销');
+          renderPrivacy(box);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      });
+    });
+
+    $('rcGen').addEventListener('click', async () => {
+      const password = $('rcPass').value;
+      try {
+        const res = await api('/api/account/recovery', { method: 'POST', body: { password } });
+        $('rcResult').innerHTML =
+          '<div class="token-once"><div class="once-label">新的修复代码（旧的已失效）</div>' +
+            '<div class="once-value mono" id="onceRec2">' + esc(res.recovery) + '</div>' +
+            '<button class="mini" id="copyRec2" type="button">复制</button></div>';
+        $('copyRec2').addEventListener('click', () => copyText($('onceRec2').textContent));
+        toast('修复代码已重新生成');
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  }
+
+  function copyText(t) {
+    try {
+      navigator.clipboard.writeText(t).then(() => toast('已复制'), () => toast('复制失败，手动选中吧', 'err'));
+    } catch (e) {
+      toast('复制失败，手动选中吧', 'err');
+    }
+  }
+
+  /* ---------- 组织 ---------- */
+  async function renderOrgs(box) {
+    box.innerHTML = '<div class="empty"><p>正在读取组织…</p></div>';
+    let data;
+    try {
+      data = await api('/api/orgs');
+    } catch (err) {
+      box.innerHTML = '<div class="pane-card"><p class="hint">' + esc(err.message) + '</p></div>';
+      return;
+    }
+    const list = (data.orgs || []).map((o) =>
+      '<a class="org-card" href="#/org/' + o.id + '">' +
+        '<div class="org-avatar">' + esc(firstChar(o.name)) + '</div>' +
+        '<div class="org-info"><b>' + esc(o.name) + '</b>' +
+          '<span>' + o.memberCount + ' 位成员 · ' + o.gameCount + ' 个作品 · ' +
+          ({ owner: '创建者', maintainer: '维护者', member: '成员' }[o.role] || '成员') + '</span></div>' +
+        '<span class="org-go">进入 →</span>' +
+      '</a>').join('');
+
+    box.innerHTML =
+      '<div class="pane-card">' +
+        '<h3>我的组织</h3>' +
+        '<p class="hint">组织可以把多个人的作品放在一起管理：组织成员都能协作作品，维护者可以直接合并 PR。</p>' +
+        '<div class="token-form">' +
+          '<input id="orgName" type="text" maxlength="24" placeholder="组织名，2-24 个字" />' +
+          '<button class="btn btn-primary" id="orgCreate" type="button">新建组织</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="pane-card">' +
+        (list ? '<div class="org-list">' + list + '</div>' : '<div class="empty"><div class="icon">🏷</div><h3>还没有组织</h3><p>建一个组织，把作品和协作者放进去。</p></div>') +
+      '</div>';
+
+    $('orgCreate').addEventListener('click', async () => {
+      const name = $('orgName').value.trim();
+      if (name.length < 2) return toast('组织名至少 2 个字', 'err');
+      try {
+        const res = await api('/api/orgs', { method: 'POST', body: { name } });
+        toast('组织已创建');
+        location.hash = '#/org/' + res.org.id;
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+    });
+  }
+
+  async function renderOrg(id) {
+    page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载组织…</p></div>';
+    let data;
+    try {
+      data = await api('/api/orgs/' + id);
+    } catch (err) {
+      page.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>' + esc(err.message) + '</p></div>';
+      return;
+    }
+    const org = data.org;
+    const canManage = org.role === 'owner' || org.role === 'maintainer';
+    const members = data.members.map((m) =>
+      '<tr><td>' + esc(m.name) + '</td>' +
+        '<td>' + ({ owner: '创建者', maintainer: '维护者', member: '成员' }[m.role] || m.role) + '</td>' +
+        '<td>' + (m.role === 'owner' ? '—' : (canManage || (state.user && m.userId === state.user.id)
+          ? '<button class="mini danger" data-member-del="' + m.userId + '" type="button">移出</button>' : '')) + '</td></tr>').join('');
+
+    page.innerHTML =
+      '<div class="page-head"><div><h2>' + esc(org.name) + '</h2>' +
+        '<p>创建于 ' + fmtDate(org.createdAt) + ' · ' + data.members.length + ' 位成员 · ' + data.games.length + ' 个作品</p></div>' +
+        '<a class="btn btn-ghost" href="#/me?tab=orgs">← 我的组织</a></div>' +
+      '<div class="pane-card">' +
+        '<h3>成员</h3>' +
+        (canManage
+          ? '<div class="token-form"><input id="orgUser" type="text" placeholder="对方的用户名" />' +
+            '<select id="orgRole"><option value="member">成员</option><option value="maintainer">维护者</option></select>' +
+            '<button class="btn btn-primary" id="orgAdd" type="button">加入组织</button></div>'
+          : '<p class="hint">只有创建者和维护者能加人。</p>') +
+        '<div class="table-wrap"><table class="data"><thead><tr><th>账号</th><th>角色</th><th>操作</th></tr></thead><tbody>' + members + '</tbody></table></div>' +
+      '</div>' +
+      '<div class="pane-card">' +
+        '<h3>组织作品</h3>' +
+        (data.games.length ? gridHTML(data.games) : '<div class="empty"><p>还没有作品归属这个组织。</p></div>') +
+        (canManage ? '<div class="token-form"><input id="orgGameId" type="text" placeholder="作品 ID（发布页地址里的 id）" />' +
+          '<button class="btn btn-ghost" id="orgAssign" type="button">把作品加入组织</button></div>' : '') +
+      '</div>';
+
+    if (canManage) {
+      $('orgAdd').addEventListener('click', async () => {
+        const username = $('orgUser').value.trim();
+        const role = $('orgRole').value;
+        if (!username) return;
+        try {
+          await api('/api/orgs/' + org.id + '/members', { method: 'POST', body: { username, role } });
+          toast('已加入');
+          renderOrg(id);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      });
+      $('orgAssign') && $('orgAssign').addEventListener('click', async () => {
+        const gid = $('orgGameId').value.trim();
+        if (!gid) return;
+        try {
+          await api('/api/games/' + gid + '/org', { method: 'POST', body: { orgId: org.id } });
+          toast('已归属组织');
+          renderOrg(id);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      });
+    }
+
+    page.querySelectorAll('[data-member-del]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        try {
+          await api('/api/orgs/' + org.id + '/members/' + b.dataset.memberDel, { method: 'DELETE' });
+          toast('已移出');
+          renderOrg(id);
+        } catch (err) {
+          toast(err.message, 'err');
+        }
+      });
+    });
   }
 
   /* ---------- 审核台（管理员） ---------- */
@@ -2195,6 +2537,8 @@
             '<div class="f-row"><label for="gStatus"><span>作品状态</span></label><select id="gStatus">' +
               sts.map((s) => '<option value="' + esc(s) + '"' + (s === (g.status || '正式版') ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
           '</div>' +
+          '<div class="f-row"><label for="gVersion"><span>版本号</span><span class="counter">选填，形如 v1.0.4，会显示在作品卡片上</span></label>' +
+            '<input id="gVersion" type="text" maxlength="20" placeholder="v1.0.0" value="' + esc(g.version || '') + '" /></div>' +
           '<div class="f-row"><label><span>标签</span><span class="counter">空格分隔，最多 6 个，用于聚合同类作品</span></label>' +
             '<input id="gTags" type="text" placeholder="像素 肉鸽 单机" value="' + esc(tags) + '" />' +
             '<div class="tag-presets" id="tagPresets">' + TAG_PRESETS.map((t) =>
@@ -2818,6 +3162,7 @@
       const status = $('gStatus').value;
       const tagList = $('gTags').value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean).slice(0, 6);
       const videoUrl = $('gVideo').value.trim();
+      const version = $('gVersion').value.trim();
       syncActive();
       const htmlFiles = tree.filter((f) => !f.dir && !f.file && /\.html?$/i.test(f.path));
       const code = (!uploaded && htmlFiles.length === 1) ? (htmlFiles[0].content || '') : '';
@@ -2841,7 +3186,7 @@
       btn.disabled = true;
       btn.textContent = editing ? '保存中…' : '发布中…';
       try {
-        const body = { title, intro, category, status, tags: tagList, videoUrl, urls: urlList, screenshots: shots, code };
+        const body = { title, intro, category, status, tags: tagList, videoUrl, version, urls: urlList, screenshots: shots, code };
         const res = editing
           ? await api('/api/games/' + editing.id, { method: 'PUT', body })
           : await api('/api/games', { method: 'POST', body });

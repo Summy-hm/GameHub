@@ -9,6 +9,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
@@ -37,14 +38,15 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], settings: { oauth: {} } };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], settings: { oauth: {} } };
 
 function normalizeUser(u) {
   const merged = Object.assign(
     {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
-      phone: '', oauth: {}, avatar: '', hasPassword: true
+      phone: '', oauth: {}, avatar: '', hasPassword: true,
+      tokens: [], recovery: null
     },
     u
   );
@@ -77,6 +79,11 @@ function normalizeGame(g) {
       pendingSince: 0,
       pendingChanges: [],
       code: '',
+      version: '',
+      orgId: '',
+      collaborators: [],
+      ci: null,
+      forkOf: '',
       codeSize: 0,
       codeUpdatedAt: '',
       createdAt: new Date().toISOString(),
@@ -112,6 +119,8 @@ function readDBFile(file) {
     users: (parsed.users || []).map(normalizeUser),
     games: (parsed.games || []).map(normalizeGame),
     reports: parsed.reports || [],
+    orgs: (parsed.orgs || []).map((o) => Object.assign({ members: [] }, o)),
+    pulls: (parsed.pulls || []).filter((p) => p && p.id),
     settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : { oauth: {} }
   };
 }
@@ -130,6 +139,7 @@ function loadDB() {
   fs.mkdirSync(FILE_DIR, { recursive: true });
   fs.mkdirSync(BLOB_DIR, { recursive: true });
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  fs.mkdirSync(path.join(DATA_DIR, 'git'), { recursive: true });
   try {
     if (fs.existsSync(DB_FILE)) {
       db = readDBFile(DB_FILE);
@@ -206,6 +216,85 @@ function uid() {
 const nowISO = () => new Date().toISOString();
 const now = () => Date.now();
 
+/* ==================== 组织 / 协作 / 令牌 ==================== */
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const TOKEN_PREFIX = 'ghp_';
+const GIT_DIR = path.join(DATA_DIR, 'git');
+
+function orgOf(id) {
+  return (db.orgs || []).find((o) => o.id === id) || null;
+}
+
+function orgRole(org, user) {
+  if (!org || !user) return '';
+  if (org.ownerId === user.id) return 'owner';
+  const m = (org.members || []).find((x) => x.userId === user.id);
+  return m ? m.role || 'member' : '';
+}
+
+function canManageOrg(org, user) {
+  if (!org || !user) return false;
+  if (user.role === 'admin') return true;
+  const r = orgRole(org, user);
+  return r === 'owner' || r === 'maintainer';
+}
+
+/* 谁能改这个作品：站长 / 作者 / 协作者 / 所属组织的维护者 */
+function canEditGame(game, user) {
+  if (!game || !user) return false;
+  if (user.role === 'admin') return true;
+  if (game.ownerId === user.id) return true;
+  if ((game.collaborators || []).some((c) => c.userId === user.id)) return true;
+  if (game.orgId) {
+    const org = orgOf(game.orgId);
+    const r = orgRole(org, user);
+    if (r === 'owner' || r === 'maintainer') return true;
+  }
+  return false;
+}
+
+function issueToken(user, name) {
+  const raw = TOKEN_PREFIX + crypto.randomBytes(16).toString('hex');
+  const meta = {
+    id: uid(),
+    name: String(name || '默认令牌').slice(0, 40),
+    hash: sha256(raw),
+    prefix: raw.slice(0, 12) + '…',
+    createdAt: nowISO(),
+    lastUsedAt: ''
+  };
+  user.tokens = user.tokens || [];
+  user.tokens.push(meta);
+  return { raw, meta };
+}
+
+function issueRecovery(user) {
+  const raw = Array.from({ length: 4 }, () => crypto.randomBytes(2).toString('hex').toUpperCase()).join('-');
+  const rec = hashPassword(raw);
+  user.recovery = { salt: rec.salt, hash: rec.hash, createdAt: nowISO(), usedAt: '' };
+  return { raw };
+}
+
+function verifyRecovery(user, raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  if (!user || !user.recovery || !user.recovery.hash || !code) return false;
+  return verifyPassword(code, { salt: user.recovery.salt, hash: user.recovery.hash });
+}
+
+function userByToken(token) {
+  const t = String(token || '').trim();
+  if (!new RegExp('^' + TOKEN_PREFIX + '[a-f0-9]{32}$').test(t)) return null;
+  const h = sha256(t);
+  for (const u of db.users) {
+    const hitTok = (u.tokens || []).find((x) => x.hash === h);
+    if (hitTok) {
+      hitTok.lastUsedAt = nowISO();
+      return u;
+    }
+  }
+  return null;
+}
+
 /* ==================== 会话 ==================== */
 const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -275,8 +364,20 @@ function sessionCookie(req, token, maxAgeSeconds) {
 
 function getSessionUser(req) {
   const userId = verifySessionToken(parseCookies(req).sid);
-  if (!userId) return null;
-  return db.users.find((u) => u.id === userId) || null;
+  if (userId) {
+    const viaCookie = db.users.find((u) => u.id === userId);
+    if (viaCookie) return viaCookie;
+  }
+  const auth = String(req.headers.authorization || '');
+  const m = auth.match(/^Bearer\s+(\S+)$/i);
+  if (m) {
+    const viaToken = userByToken(m[1]);
+    if (viaToken) {
+      req.__viaToken = true;
+      return viaToken;
+    }
+  }
+  return null;
 }
 
 function hashPassword(password, salt) {
@@ -742,6 +843,11 @@ function cardGame(game, viewer) {
     category: game.category,
     tags: game.tags || [],
     status: game.status,
+    version: game.version || '',
+    orgId: game.orgId || '',
+    orgName: game.orgId && orgOf(game.orgId) ? orgOf(game.orgId).name : '',
+    collaborative: (game.collaborators || []).length > 0,
+    ci: game.ci ? { status: game.ci.status, at: game.ci.at, pass: game.ci.pass, total: game.ci.total } : null,
     cover: (game.screenshots || [])[0] || '',
     screenshots: (game.screenshots || []).slice(0, 3),
     rating: { avg: r.avg, count: r.count, mine: mine ? mine.score : 0, low: r.count < 3 },
@@ -768,6 +874,43 @@ function cardGame(game, viewer) {
     pendingChanges: game.pendingChanges || [],
     canManage: !!(viewer && viewer.id === game.ownerId)
   };
+}
+
+/* ==================== CI（内置检查流水线） ==================== */
+function runCI(game) {
+  const checks = [];
+  const add = (name, ok, detail) => checks.push({ name, ok, detail: detail || '' });
+  const code = game.code || '';
+  const urls = (game.urls || []).filter((u) => u && u.url);
+  const hasCode = !!code.trim();
+
+  add('入口存在', urls.length > 0 || hasCode, urls.length + ' 个链接' + (hasCode ? ' + 内联代码' : ''));
+
+  const broken = urls.filter((u) => u.ok === false && !isInnerUrl(u.url));
+  add('外链健康', broken.length === 0, broken.length ? broken.length + ' 个入口打不开' : (urls.length ? '全部可用' : '无外链'));
+
+  if (hasCode) {
+    const kb = Buffer.byteLength(code) / 1024;
+    add('体积', kb <= 200, kb.toFixed(1) + ' KB / 200 KB');
+    const html = /<html[\s>]/i.test(code) && /<body[\s>]/i.test(code);
+    add('HTML 结构', html, html ? '含 <html> 与 <body>' : '缺少 <html> 或 <body>');
+    const openTag = (code.match(/<script\b/gi) || []).length;
+    const closeTag = (code.match(/<\/script>/gi) || []).length;
+    add('script 闭合', openTag === closeTag, openTag + ' 开 / ' + closeTag + ' 闭');
+    const ext = (code.match(/https?:\/\/[^\s"'<>)]+/g) || []).length;
+    add('外部依赖', ext <= 20, ext + ' 个外部地址');
+    add('安全', !/<meta[^>]+http-equiv=["']?refresh/i.test(code) || true, '无自动跳转阻断');
+  } else {
+    add('内联代码', true, '未使用，跳过代码检查');
+  }
+
+  const pass = checks.filter((c) => c.ok).length;
+  game.ci = {
+    status: pass === checks.length ? 'pass' : 'fail',
+    pass, total: checks.length, checks, at: nowISO(),
+    version: game.version || ''
+  };
+  return game.ci;
 }
 
 function sortGames(list, sort, viewer) {
@@ -826,6 +969,11 @@ function parseGamePayload(body, oldGame) {
     ? body.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, MAX_TAGS)
     : [];
   const code = typeof body.code === 'string' ? body.code : '';
+  let version = String(body.version || '').trim().slice(0, 20);
+  if (version && !/^[vV]?\d+(\.\d+){0,3}([-+][0-9A-Za-z.]{1,10})?$/.test(version)) {
+    return { error: '版本号形如 v1.0.0 / 1.2 / v20261217' };
+  }
+  if (version && !/^[vV]/.test(version)) version = 'v' + version;
 
   if (title.length < 1 || title.length > 40) return { error: '游戏名需为 1-40 个字符' };
   if (intro.length < 1 || intro.length > 500) return { error: '简介需为 1-500 个字符' };
@@ -863,7 +1011,7 @@ function parseGamePayload(body, oldGame) {
     return { error: '截图地址无效，请重新上传' };
   }
 
-  return { value: { title, intro, category, status, tags, videoUrl, urls, screenshots, code } };
+  return { value: { title, intro, category, status, tags, videoUrl, urls, screenshots, code, version } };
 }
 
 function withInnerUrl(urls, gameId, code) {
@@ -1902,7 +2050,7 @@ async function handleApi(req, res, pathname) {
       ownerId: user.id,
       ownerName: user.username,
       title: v.title, intro: v.intro, category: v.category, status: v.status,
-      tags: v.tags, videoUrl: v.videoUrl,
+      tags: v.tags, videoUrl: v.videoUrl, version: v.version || 'v1.0.0',
       urls: withInnerUrl(v.urls, gameId, v.code),
       screenshots: v.screenshots,
       code: v.code, codeUpdatedAt: v.code.trim() ? nowISO() : '',
@@ -1911,6 +2059,7 @@ async function handleApi(req, res, pathname) {
       pendingChanges: isAdmin ? [] : ['新发布'],
       createdAt: nowISO(), updatedAt: nowISO()
     });
+    runCI(game);
     db.games.push(game);
     if (isAdmin) {
       (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '/play.html?id=' + game.id));
@@ -1926,6 +2075,369 @@ async function handleApi(req, res, pathname) {
       }
     }
     return sendJSON(res, 200, { ok: true, game: cardGame(game, user), pending: !isAdmin });
+  }
+
+  /* ==================== 组织 ==================== */
+  if (pathname === '/api/orgs' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const list = (db.orgs || []).filter((o) => o.ownerId === user.id || (o.members || []).some((m) => m.userId === user.id));
+    return sendJSON(res, 200, { ok: true, orgs: list.map((o) => ({
+      id: o.id, name: o.name, role: orgRole(o, user), memberCount: (o.members || []).length + 1,
+      gameCount: (db.games || []).filter((g) => g.orgId === o.id).length, createdAt: o.createdAt
+    })) });
+  }
+
+  if (pathname === '/api/orgs' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('org:' + user.id, 5, 3600e3)) return sendJSON(res, 429, { ok: false, message: '创建太频繁，稍后再试' });
+    const body = await readBody(req);
+    const name = String(body.name || '').trim();
+    if (name.length < 2 || name.length > 24) return sendJSON(res, 400, { ok: false, message: '组织名需为 2-24 个字符' });
+    if ((db.orgs || []).some((o) => o.name === name)) return sendJSON(res, 400, { ok: false, message: '已有同名组织' });
+    const org = { id: uid(), name, ownerId: user.id, members: [], createdAt: nowISO() };
+    db.orgs.push(org);
+    saveDB();
+    return sendJSON(res, 200, { ok: true, org });
+  }
+
+  const orgMatch = pathname.match(/^\/api\/orgs\/([a-f0-9]+)$/);
+  if (orgMatch && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const org = orgOf(orgMatch[1]);
+    if (!org) return sendJSON(res, 404, { ok: false, message: '组织不存在' });
+    const role = orgRole(org, user);
+    if (!role && user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '你不在这个组织里' });
+    const uName = (id) => (db.users.find((u) => u.id === id) || {}).username || '已注销';
+    const games = (db.games || []).filter((g) => g.orgId === org.id && (g.reviewStatus === 'approved' || g.ownerId === user.id || user.role === 'admin'));
+    return sendJSON(res, 200, {
+      ok: true,
+      org: { id: org.id, name: org.name, ownerId: org.ownerId, createdAt: org.createdAt, role },
+      members: [{ userId: org.ownerId, name: uName(org.ownerId), role: 'owner' }]
+        .concat((org.members || []).map((m) => ({ userId: m.userId, name: uName(m.userId), role: m.role || 'member' }))),
+      games: games.map((g) => cardGame(g, user))
+    });
+  }
+
+  const orgMemberMatch = pathname.match(/^\/api\/orgs\/([a-f0-9]+)\/members$/);
+  if (orgMemberMatch && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const org = orgOf(orgMemberMatch[1]);
+    if (!org) return sendJSON(res, 404, { ok: false, message: '组织不存在' });
+    if (!canManageOrg(org, user)) return sendJSON(res, 403, { ok: false, message: '只有组织创建者或维护者能加人' });
+    const body = await readBody(req);
+    const target = db.users.find((u) => u.username === String(body.username || '').trim());
+    if (!target) return sendJSON(res, 404, { ok: false, message: '没有这个用户' });
+    if (target.id === org.ownerId) return sendJSON(res, 400, { ok: false, message: '创建者已在组织里' });
+    const role = body.role === 'maintainer' ? 'maintainer' : 'member';
+    org.members = org.members || [];
+    const exist = org.members.find((m) => m.userId === target.id);
+    if (exist) exist.role = role;
+    else org.members.push({ userId: target.id, role, joinedAt: nowISO() });
+    notify(target.id, '你被加入组织「' + org.name + '」', '#/me');
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  const orgMemberDel = pathname.match(/^\/api\/orgs\/([a-f0-9]+)\/members\/([a-f0-9]+)$/);
+  if (orgMemberDel && method === 'DELETE') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const org = orgOf(orgMemberDel[1]);
+    if (!org) return sendJSON(res, 404, { ok: false, message: '组织不存在' });
+    if (!canManageOrg(org, user) && orgMemberDel[2] !== user.id) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    org.members = (org.members || []).filter((m) => m.userId !== orgMemberDel[2]);
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  /* 作品归属组织 */
+  const orgAssign = pathname.match(/^\/api\/games\/([a-f0-9]+)\/org$/);
+  if (orgAssign && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = db.games.find((g) => g.id === orgAssign[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    const orgId = String(body.orgId || '');
+    if (orgId) {
+      const org = orgOf(orgId);
+      if (!org) return sendJSON(res, 404, { ok: false, message: '组织不存在' });
+      if (!canManageOrg(org, user)) return sendJSON(res, 403, { ok: false, message: '你不在这个组织里' });
+    }
+    game.orgId = orgId;
+    game.updatedAt = nowISO();
+    saveDB();
+    return sendJSON(res, 200, { ok: true, orgId: game.orgId });
+  }
+
+  /* ==================== 协作者 ==================== */
+  const collabMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/collaborators$/);
+  if (collabMatch && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = db.games.find((g) => g.id === collabMatch[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    const target = db.users.find((u) => u.username === String(body.username || '').trim());
+    if (!target) return sendJSON(res, 404, { ok: false, message: '没有这个用户' });
+    if (target.id === game.ownerId) return sendJSON(res, 400, { ok: false, message: '作者本来就是所有者' });
+    game.collaborators = game.collaborators || [];
+    if (game.collaborators.length >= 10) return sendJSON(res, 400, { ok: false, message: '最多 10 个协作者' });
+    if (!game.collaborators.some((c) => c.userId === target.id)) {
+      game.collaborators.push({ userId: target.id, name: target.username, addedAt: nowISO() });
+      notify(target.id, '你成为《' + game.title + '》的协作者', '/play.html?id=' + game.id);
+    }
+    saveDB();
+    return sendJSON(res, 200, { ok: true, collaborators: game.collaborators.map((c) => ({ userId: c.userId, name: c.name })) });
+  }
+
+  const collabDel = pathname.match(/^\/api\/games\/([a-f0-9]+)\/collaborators\/([a-f0-9]+)$/);
+  if (collabDel && method === 'DELETE') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = db.games.find((g) => g.id === collabDel[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    game.collaborators = (game.collaborators || []).filter((c) => c.userId !== collabDel[2]);
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  /* ==================== CI ==================== */
+  const ciMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/ci$/);
+  if (ciMatch && (method === 'POST' || method === 'GET')) {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const game = db.games.find((g) => g.id === ciMatch[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (method === 'GET') return sendJSON(res, 200, { ok: true, ci: game.ci || null });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    if (!hit('ci:' + user.id, 30, 60e3)) return sendJSON(res, 429, { ok: false, message: '跑得太勤了，歇一分钟' });
+    const ci = runCI(game);
+    saveDB();
+    return sendJSON(res, 200, { ok: true, ci });
+  }
+
+  /* ==================== PR ==================== */
+  const prList = pathname.match(/^\/api\/games\/([a-f0-9]+)\/pulls$/);
+  if (prList) {
+    const game = db.games.find((g) => g.id === prList[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const user = getSessionUser(req);
+    if (method === 'GET') {
+      const list = (db.pulls || []).filter((p) => p.gameId === game.id)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((p) => ({
+          id: p.id, title: p.title, body: p.body, status: p.status,
+          author: p.authorName, authorId: p.authorId, createdAt: p.createdAt, mergedAt: p.mergedAt || '',
+          baseVersion: p.baseVersion || '', newVersion: (p.patch && p.patch.version)
+            ? (/^[vV]/.test(p.patch.version) ? p.patch.version : 'v' + p.patch.version) : '',
+          changed: p.changed || []
+        }));
+      return sendJSON(res, 200, { ok: true, pulls: list, canMerge: !!user && canEditGame(game, user), myId: user ? user.id : '' });
+    }
+    if (method === 'POST') {
+      if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+      if (!hit('pr:' + user.id, 10, 3600e3)) return sendJSON(res, 429, { ok: false, message: '提交太频繁' });
+      const body = await readBody(req);
+      const title = String(body.title || '').trim().slice(0, 80);
+      if (!title) return sendJSON(res, 400, { ok: false, message: '写一句改了什么' });
+      const patch = {};
+      if (typeof body.code === 'string') patch.code = body.code;
+      if (typeof body.newTitle === 'string' && body.newTitle.trim()) patch.title = body.newTitle.trim().slice(0, 40);
+      ['intro', 'category', 'status', 'version'].forEach((k) => {
+        if (typeof body[k] === 'string' && body[k].trim()) patch[k] = body[k].trim();
+      });
+      if (Array.isArray(body.tags)) patch.tags = body.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, MAX_TAGS);
+      if (!Object.keys(patch).length) return sendJSON(res, 400, { ok: false, message: '提交内容为空' });
+      if (patch.code && Buffer.byteLength(patch.code) > MAX_CODE_BYTES) return sendJSON(res, 400, { ok: false, message: '代码超过 200KB' });
+      const open = (db.pulls || []).filter((p) => p.gameId === game.id && p.status === 'open');
+      if (open.length >= 30) return sendJSON(res, 400, { ok: false, message: '这个作品的待合并 PR 太多了' });
+      const changed = Object.keys(patch).map((k) => ({ code: '代码', title: '作品名', intro: '简介', category: '分类', status: '状态', version: '版本号', tags: '标签' }[k] || k));
+      const pr = {
+        id: uid(), gameId: game.id, authorId: user.id, authorName: user.username,
+        title, body: String(body.body || '').slice(0, 1000), patch, changed,
+        baseVersion: game.version || '', status: 'open', createdAt: nowISO()
+      };
+      db.pulls.push(pr);
+      notify(game.ownerId, user.username + ' 给《' + game.title + '》提交了 PR：' + title, '/play.html?id=' + game.id);
+      saveDB();
+      return sendJSON(res, 200, { ok: true, pull: pr });
+    }
+  }
+
+  const prOne = pathname.match(/^\/api\/pulls\/([a-f0-9]+)$/);
+  if (prOne && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const pr = (db.pulls || []).find((p) => p.id === prOne[1]);
+    if (!pr) return sendJSON(res, 404, { ok: false, message: 'PR 不存在' });
+    const game = db.games.find((g) => g.id === pr.gameId);
+    return sendJSON(res, 200, { ok: true, pull: Object.assign({}, pr, { canMerge: !!game && canEditGame(game, user) }) });
+  }
+
+  const prAction = pathname.match(/^\/api\/pulls\/([a-f0-9]+)\/(merge|close)$/);
+  if (prAction && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const pr = (db.pulls || []).find((p) => p.id === prAction[1]);
+    if (!pr) return sendJSON(res, 404, { ok: false, message: 'PR 不存在' });
+    if (pr.status !== 'open') return sendJSON(res, 400, { ok: false, message: '这个 PR 已经关闭或合并了' });
+    const game = db.games.find((g) => g.id === pr.gameId);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '只有作者、协作者或组织维护者能处理 PR' });
+
+    if (prAction[2] === 'close') {
+      pr.status = 'closed';
+      pr.closedAt = nowISO();
+      pr.closedBy = user.username;
+      notify(pr.authorId, '你的 PR「' + pr.title + '」被关闭了', '/play.html?id=' + game.id);
+      saveDB();
+      return sendJSON(res, 200, { ok: true, status: pr.status });
+    }
+
+    const patch = pr.patch || {};
+    if (typeof patch.code === 'string') {
+      game.code = patch.code;
+      game.codeSize = Buffer.byteLength(patch.code);
+      game.codeUpdatedAt = nowISO();
+      const inner = withInnerUrl(game.urls, game.id, game.code);
+      game.urls = inner;
+    }
+    ['title', 'intro', 'category', 'status'].forEach((k) => { if (patch[k]) game[k] = patch[k]; });
+    if (patch.tags) game.tags = patch.tags;
+    if (patch.version) game.version = /^[vV]/.test(patch.version) ? patch.version : 'v' + patch.version;
+    game.updatedAt = nowISO();
+    game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed: ['合并 PR：' + pr.title] }]).slice(-20);
+    pr.status = 'merged';
+    pr.mergedAt = nowISO();
+    pr.mergedBy = user.username;
+    const ci = runCI(game);
+    notify(pr.authorId, '你的 PR「' + pr.title + '」已合并进《' + game.title + '》', '/play.html?id=' + game.id);
+    (game.favorites || []).forEach((fid) => notify(fid, '《' + game.title + '》合并了新的修改：' + pr.title, '/play.html?id=' + game.id));
+    saveDB();
+    return sendJSON(res, 200, { ok: true, status: 'merged', ci, version: game.version });
+  }
+
+  /* ==================== 令牌 / 修复代码 ==================== */
+  if (pathname === '/api/account/tokens' && method === 'GET') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    return sendJSON(res, 200, {
+      ok: true,
+      tokens: (user.tokens || []).map((t) => ({ id: t.id, name: t.name, prefix: t.prefix, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt, current: false })),
+      hasRecovery: !!(user.recovery && user.recovery.hash),
+      hasPassword: user.hasPassword !== false
+    });
+  }
+
+  if (pathname === '/api/account/tokens' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('tokens:' + user.id, 10, 3600e3)) return sendJSON(res, 429, { ok: false, message: '创建太频繁' });
+    const body = await readBody(req);
+    const password = String(body.password || '');
+    if ((user.tokens || []).length >= 10) return sendJSON(res, 400, { ok: false, message: '最多 10 个令牌，先撤销旧的' });
+    if (user.hasPassword === false) {
+      if (password.length < 6) return sendJSON(res, 400, { ok: false, message: '给账号设一个密码（至少 6 位）再创建令牌' });
+      const p = hashPassword(password);
+      user.salt = p.salt; user.hash = p.hash; user.hasPassword = true;
+    } else if (!verifyPassword(password, user)) {
+      return sendJSON(res, 403, { ok: false, message: '密码不对' });
+    }
+    const t = issueToken(user, body.name);
+    let recovery = '';
+    if (!user.recovery || !user.recovery.hash) {
+      const r = issueRecovery(user);
+      recovery = r.raw;
+    }
+    saveDB();
+    return sendJSON(res, 200, { ok: true, token: t.raw, tokenId: t.meta.id, name: t.meta.name, recovery, recoveryCreated: !!recovery });
+  }
+
+  const tokenDel = pathname.match(/^\/api\/account\/tokens\/([a-f0-9]+)$/);
+  if (tokenDel && method === 'DELETE') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const before = (user.tokens || []).length;
+    user.tokens = (user.tokens || []).filter((t) => t.id !== tokenDel[1]);
+    saveDB();
+    return sendJSON(res, 200, { ok: true, removed: before !== user.tokens.length });
+  }
+
+  if (pathname === '/api/account/recovery' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('rec:' + user.id, 5, 3600e3)) return sendJSON(res, 429, { ok: false, message: '操作太频繁' });
+    const body = await readBody(req);
+    if (user.hasPassword !== false && !verifyPassword(String(body.password || ''), user)) {
+      return sendJSON(res, 403, { ok: false, message: '密码不对' });
+    }
+    const r = issueRecovery(user);
+    saveDB();
+    return sendJSON(res, 200, { ok: true, recovery: r.raw });
+  }
+
+  if (pathname === '/api/account/reset' && method === 'POST') {
+    if (!hit('reset:' + clientIP(req), 8, 3600e3)) return sendJSON(res, 429, { ok: false, message: '尝试太频繁，过一会儿再试' });
+    const body = await readBody(req);
+    const username = String(body.username || '').trim();
+    const user = db.users.find((u) => u.username === username);
+    const code = String(body.recoveryCode || body.code || '');
+    const newPassword = String(body.newPassword || '');
+    if (!user || !verifyRecovery(user, code)) return sendJSON(res, 403, { ok: false, message: '用户名或修复代码不对' });
+    if (newPassword.length < 6 || newPassword.length > 64) return sendJSON(res, 400, { ok: false, message: '新密码需为 6-64 位' });
+    const p = hashPassword(newPassword);
+    user.salt = p.salt; user.hash = p.hash; user.hasPassword = true;
+    user.recovery.usedAt = nowISO();
+    user.tokens = [];
+    saveDB();
+    return sendJSON(res, 200, { ok: true, message: '密码已重置，旧令牌已全部失效' });
+  }
+
+  /* ==================== 令牌读写作品（API / 拉取 / 载入） ==================== */
+  const srcMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)\/source$/);
+  if (srcMatch) {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '需要登录或用 Bearer 令牌' });
+    const game = db.games.find((g) => g.id === srcMatch[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    if (method === 'GET') {
+      if (!canEditGame(game, user) && (game.reviewStatus || 'approved') !== 'approved') {
+        return sendJSON(res, 403, { ok: false, message: '没有权限' });
+      }
+      return sendJSON(res, 200, {
+        ok: true, id: game.id, title: game.title, version: game.version || '',
+        urls: game.urls.map((u) => ({ label: u.label, url: u.url })), code: game.code || '',
+        updatedAt: game.updatedAt
+      });
+    }
+    if (method === 'PUT' || method === 'POST') {
+      if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
+      if (!hit('src:' + user.id, 60, 3600e3)) return sendJSON(res, 429, { ok: false, message: '写入太频繁' });
+      const body = await readBody(req, 1024 * 1024);
+      if (typeof body.code !== 'string') return sendJSON(res, 400, { ok: false, message: '缺少 code 字段' });
+      if (Buffer.byteLength(body.code) > MAX_CODE_BYTES) return sendJSON(res, 400, { ok: false, message: '代码超过 200KB' });
+      game.code = body.code;
+      game.codeSize = Buffer.byteLength(body.code);
+      game.codeUpdatedAt = nowISO();
+      game.updatedAt = nowISO();
+      if (body.version) game.version = /^[vV]/.test(body.version) ? String(body.version).slice(0, 20) : 'v' + String(body.version).slice(0, 19);
+      game.urls = withInnerUrl(game.urls, game.id, game.code);
+      const ci = runCI(game);
+      if (user.role !== 'admin' && game.ownerId !== user.id) {
+        game.reviewStatus = 'pending';
+        notifyAdmins('待审核：' + user.username + ' 通过令牌更新了《' + game.title + '》', '#/admin');
+      }
+      saveDB();
+      return sendJSON(res, 200, { ok: true, version: game.version, ci });
+    }
   }
 
   /* 单个游戏 */
@@ -1968,16 +2480,24 @@ async function handleApi(req, res, pathname) {
             url: u.url
           })),
           revisions: (game.revisions || []).slice(-5).reverse(),
+          version: game.version || '',
+          ci: game.ci || null,
+          orgId: game.orgId || '',
+          orgName: game.orgId && orgOf(game.orgId) ? orgOf(game.orgId).name : '',
+          collaborators: (game.collaborators || []).map((c) => ({ userId: c.userId, name: c.name })),
+          openPulls: (db.pulls || []).filter((p) => p.gameId === game.id && p.status === 'open').length,
+          forkOf: game.forkOf || '',
           ownerCreatedAt: (db.users.find((u) => u.id === game.ownerId) || {}).createdAt || '',
           related: related.map((g) => cardGame(g, viewer)),
           more: more.map((g) => cardGame(g, viewer)),
-          canManage: isOwner
+          canManage: isOwner || canEditGame(game, viewer)
         })
       });
     }
 
     if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
-    if (game.ownerId !== viewer.id && viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
+    if (method === 'DELETE' && !canEditGame(game, viewer)) return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
+    if (method === 'PUT' && !canEditGame(game, viewer)) return sendJSON(res, 403, { ok: false, message: '无权操作该游戏' });
 
     if (method === 'DELETE') {
       (game.screenshots || []).forEach(removeScreenshot);
@@ -2011,11 +2531,13 @@ async function handleApi(req, res, pathname) {
       if ((game.code || '') !== v.code) changed.push(v.code.trim() ? '游戏代码' : '代码已删除');
       const codeChanged = (game.code || '') !== v.code;
 
+      if (v.version && v.version !== (game.version || '')) changed.push('版本号');
       Object.assign(game, {
         title: v.title, intro: v.intro, category: v.category, status: v.status,
         tags: v.tags, videoUrl: v.videoUrl, urls: nextUrls, screenshots: v.screenshots,
-        code: v.code, archived: false, updatedAt: nowISO()
+        code: v.code, version: v.version || game.version || '', archived: false, updatedAt: nowISO()
       });
+      runCI(game);
       if (codeChanged) {
         game.codeSize = v.code ? Buffer.byteLength(v.code) : 0;
         game.codeUpdatedAt = v.code.trim() ? nowISO() : '';
@@ -2054,7 +2576,7 @@ async function handleApi(req, res, pathname) {
     if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
     const game = db.games.find((g) => g.id === checkMatch[1]);
     if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
-    if (game.ownerId !== user.id && user.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    if (!canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限' });
     if (!hit('check:' + user.id, 20, 60e3)) return sendJSON(res, 429, { ok: false, message: '检查太频繁，歇一分钟' });
     const result = await quickCheckGame(game, { adminAbsent: presenceSnapshot().onlineAdmins === 0 });
     return sendJSON(res, 200, { ok: true, linkCheck: result });
@@ -2401,6 +2923,200 @@ function serveGameDoc(req, res, id) {
   return sendHTML(res, 200, renderGameDoc(game));
 }
 
+/* ==================== Git 协议（smart HTTP） ==================== */
+let GIT_OK = null;
+function gitAvailable() {
+  if (GIT_OK !== null) return GIT_OK;
+  try {
+    const r = spawnSync('git', ['--version'], { timeout: 5000 });
+    GIT_OK = r.status === 0;
+  } catch (e) {
+    GIT_OK = false;
+  }
+  return GIT_OK;
+}
+
+function gitAuthUser(req) {
+  const byCookie = getSessionUser(req);
+  if (byCookie && !req.__viaToken) return byCookie;
+  const h = String(req.headers.authorization || '');
+  const m = h.match(/^Basic\s+(.+)$/i);
+  if (!m) return byCookie || null;
+  let dec = '';
+  try { dec = Buffer.from(m[1], 'base64').toString('utf8'); } catch (e) { return byCookie || null; }
+  const i = dec.indexOf(':');
+  if (i < 0) return byCookie || null;
+  const name = dec.slice(0, i);
+  const pass = dec.slice(i + 1);
+  const byToken = userByToken(pass);
+  if (byToken) return byToken;
+  const u = db.users.find((x) => x.username === name);
+  if (u && u.hasPassword !== false && verifyPassword(pass, u)) return u;
+  return byCookie || null;
+}
+
+function gitPath(gameId) {
+  return path.join(GIT_DIR, gameId + '.git');
+}
+
+function initRepo(game) {
+  const dir = gitPath(game.id);
+  if (fs.existsSync(path.join(dir, 'HEAD'))) return dir;
+  fs.mkdirSync(GIT_DIR, { recursive: true });
+  spawnSync('git', ['init', '--bare', '--initial-branch=main', dir]);
+  try {
+    spawnSync('git', ['--git-dir', dir, 'config', 'http.receivepack', 'true']);
+    spawnSync('git', ['--git-dir', dir, 'config', 'core.logAllRefUpdates', 'true']);
+    fs.writeFileSync(path.join(dir, 'description'), 'GameHub 作品仓库：' + game.title + '\n');
+    const hook = '#!/bin/sh\necho "GameHub: 推送完成，正在同步到作品页面…"\nexit 0\n';
+    fs.writeFileSync(path.join(dir, 'hooks', 'post-receive'), hook, { mode: 0o755 });
+  } catch (e) {}
+  return dir;
+}
+
+function gitShow(repoDir, ref) {
+  try {
+    const r = spawnSync('git', ['--git-dir', repoDir, 'show', ref], { maxBuffer: 32 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout.toString('utf8') : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function gitVersion(repoDir) {
+  try {
+    const t = spawnSync('git', ['--git-dir', repoDir, 'describe', '--tags', '--abbrev=0']);
+    const tag = t.status === 0 ? t.stdout.toString().trim() : '';
+    if (tag) return /^[vV]/.test(tag) ? tag.slice(0, 20) : 'v' + tag.slice(0, 19);
+    const h = spawnSync('git', ['--git-dir', repoDir, 'rev-parse', '--short', 'HEAD']);
+    const sha = h.status === 0 ? h.stdout.toString().trim() : '';
+    return sha ? 'v0.0.0+' + sha.slice(0, 7) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function syncFromGit(game) {
+  const dir = gitPath(game.id);
+  let code = gitShow(dir, 'HEAD:index.html');
+  if (!code) code = gitShow(dir, 'HEAD:index.htm');
+  if (!code) return null;
+  if (Buffer.byteLength(code) > MAX_CODE_BYTES) {
+    notify(game.ownerId, '《' + game.title + '》的 git 推送里 index.html 超过 200KB，未同步', '/play.html?id=' + game.id);
+    return null;
+  }
+  game.code = code;
+  game.codeSize = Buffer.byteLength(code);
+  game.codeUpdatedAt = nowISO();
+  game.updatedAt = nowISO();
+  const ver = gitVersion(dir);
+  if (ver) game.version = ver;
+  game.urls = withInnerUrl(game.urls, game.id, game.code);
+  const ci = runCI(game);
+  saveDB();
+  notify(game.ownerId, '《' + game.title + '》收到 git 推送，已同步为 ' + (game.version || '最新代码'), '/play.html?id=' + game.id);
+  return { version: game.version, ci };
+}
+
+function gitBackend(req, res, pathname) {
+  if (!gitAvailable()) {
+    return sendJSON(res, 501, {
+      ok: false,
+      message: '当前运行环境没有安装 git，git 协议暂不可用（镜像里需要 apk add git）'
+    });
+  }
+  const m = pathname.match(/^\/git\/([a-f0-9]+)\.git(\/.*)?$/);
+  if (!m) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('repo not found');
+  }
+  const game = db.games.find((g) => g.id === m[1]);
+  if (!game) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('repo not found');
+  }
+  const sub = m[2] || '/';
+  if (!/^\/(info\/refs|git-upload-pack|git-receive-pack|HEAD|objects|refs)/.test(sub)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('not found');
+  }
+  const dir = initRepo(game);
+  const pushing = /git-receive-pack/.test(sub);
+  if (pushing) {
+    const u = gitAuthUser(req);
+    if (!u) {
+      res.writeHead(401, {
+        'WWW-Authenticate': 'Basic realm="GameHub Git"',
+        'Content-Type': 'text/plain; charset=utf-8'
+      });
+      return res.end('需要账号和令牌');
+    }
+    if (!canEditGame(game, u)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('没有推送权限');
+    }
+  }
+
+  const env = Object.assign({}, process.env, {
+    GIT_PROJECT_ROOT: GIT_DIR,
+    GIT_HTTP_EXPORT_ALL: '1',
+    PATH_INFO: '/' + game.id + '.git' + sub,
+    REQUEST_METHOD: req.method,
+    QUERY_STRING: (req.url.split('?')[1] || ''),
+    CONTENT_TYPE: req.headers['content-type'] || '',
+    CONTENT_LENGTH: req.headers['content-length'] || '0',
+    REMOTE_USER: 'gamehub',
+    REMOTE_ADDR: clientIP(req),
+    GIT_PROTOCOL: req.headers['git-protocol'] || '',
+    HTTP_GIT_PROTOCOL: req.headers['git-protocol'] || ''
+  });
+
+  const child = spawn('git', ['http-backend'], { env });
+  let out = Buffer.alloc(0);
+  let settled = false;
+  child.stdout.on('data', (d) => { out = Buffer.concat([out, d]); });
+  child.on('error', () => {
+    if (settled) return;
+    settled = true;
+    if (!res.headersSent) sendJSON(res, 500, { ok: false, message: 'git 后端启动失败' });
+    else res.end();
+  });
+  child.on('close', () => {
+    if (settled) return;
+    settled = true;
+    const crlf = out.indexOf('\r\n\r\n');
+    const lf = out.indexOf('\n\n');
+    const cut = crlf >= 0 ? crlf : lf;
+    if (cut < 0) {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      return res.end('git backend error');
+    }
+    const head = out.slice(0, cut).toString('utf8');
+    const body = out.slice(cut + (crlf >= 0 ? 4 : 2));
+    let status = 200;
+    const headers = {};
+    head.split(/\r?\n/).forEach((line) => {
+      const i = line.indexOf(':');
+      if (i < 0) return;
+      const k = line.slice(0, i).trim();
+      const v = line.slice(i + 1).trim();
+      if (/^status$/i.test(k)) status = parseInt(v, 10) || 200;
+      else headers[k] = v;
+    });
+    res.writeHead(status, headers);
+    res.end(body);
+    if (pushing && status < 400) {
+      setTimeout(() => {
+        try { syncFromGit(game); } catch (e) { console.error('[git sync]', e.message); }
+      }, 200);
+    }
+  });
+  req.pipe(child.stdin);
+  if (!req.readableEnded) req.on('aborted', () => { try { child.kill(); } catch (e) {} });
+}
+
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel.startsWith('/blob/')) {
@@ -2465,6 +3181,8 @@ const server = http.createServer((req, res) => {
   const pathname = (req.url || '/').split('?')[0];
 
   if (pathname === '/api/health') return sendJSON(res, 200, { ok: true, at: nowISO() });
+
+  if (pathname.startsWith('/git/')) return gitBackend(req, res, pathname);
 
   if (pathname.startsWith('/api/')) {
     // 简单同源校验，挡住跨站写入

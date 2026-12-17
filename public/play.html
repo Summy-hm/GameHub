@@ -51,6 +51,45 @@
   .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
   .gallery img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:12px;border:1px solid var(--line);cursor:zoom-in;display:block}
   .gallery img:hover{transform:translateY(-2px);border-color:rgba(124,92,255,.5)}
+  /* 协作 / 质量 */
+  .pill.ver{border-color:rgba(34,211,238,.4);background:rgba(34,211,238,.14);color:#9fe8f5;font-weight:600}
+  .pill.ci-ok{border-color:rgba(61,220,151,.45);background:rgba(61,220,151,.14);color:#8af0c0}
+  .pill.ci-bad{border-color:rgba(255,93,122,.45);background:rgba(255,93,122,.16);color:#ffb3c1}
+  .kv{display:grid;grid-template-columns:96px 1fr;gap:8px 12px;font-size:12.5px;margin-bottom:6px}
+  .kv .k{color:#7c89a8}
+  .kv .v{color:#ccd6ee;word-break:break-all}
+  .chip{display:inline-block;font-size:11.5px;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);color:#c3cde5}
+  .check{display:flex;align-items:flex-start;gap:8px;font-size:12px;padding:6px 0;border-bottom:1px dashed rgba(255,255,255,.07)}
+  .check:last-child{border-bottom:0}
+  .check .ok{color:var(--ok)}
+  .check .no{color:var(--danger)}
+  .check .t{color:#c3cde5;flex:1;min-width:0}
+  .check .d{color:#7c89a8;font-size:11px}
+  .pr{display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:12px;
+    border:1px solid var(--line);background:rgba(0,0,0,.2);margin-bottom:8px}
+  .pr .badge{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid;flex:none}
+  .pr .badge.open{color:#8af0c0;border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.12)}
+  .pr .badge.merged{color:#c9bdff;border-color:rgba(124,92,255,.45);background:rgba(124,92,255,.16)}
+  .pr .badge.closed{color:#93a0bd;border-color:var(--line);background:rgba(255,255,255,.05)}
+  .pr .info{min-width:0;flex:1}
+  .pr .info b{display:block;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pr .info span{font-size:11px;color:#7c89a8}
+  .pr .acts{display:flex;gap:6px;flex:none}
+  .pr .acts button{font-size:11.5px;padding:6px 11px;border-radius:9px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(255,255,255,.06);color:#dfe6ff}
+  .pr .acts button.ok{color:#04121a;background:linear-gradient(135deg,#5eead4,var(--cyan));border:0;font-weight:700}
+  .pr .acts button.danger{color:#ffb3c1;border-color:rgba(255,93,122,.35)}
+  .gitbox{margin-top:10px}
+  .gitbox pre{margin:0;padding:12px 14px;border-radius:11px;overflow:auto;font-size:11px;line-height:1.8;
+    background:rgba(0,0,0,.34);border:1px solid var(--line);color:#a9b8d6;font-family:ui-monospace,Menlo,monospace}
+  .prform{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  .prform input,.prform textarea{padding:10px 12px;border-radius:11px;font-size:12.5px;font-family:inherit;
+    background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text);outline:none;resize:vertical}
+  .prform input:focus,.prform textarea:focus{border-color:rgba(124,92,255,.7)}
+  .prform .row{display:flex;gap:8px;flex-wrap:wrap}
+  .prform .row input{flex:1 1 160px}
+
   .video-btn{padding:10px 16px;border-radius:11px;font-size:12.5px;font-weight:600;color:#ffd7e2;
     background:rgba(255,93,122,.14);border:1px solid rgba(255,93,122,.35);display:inline-flex;gap:7px}
 
@@ -327,6 +366,9 @@
         '<div class="kicker">' +
           '<span class="pill">' + esc(game.status) + '</span>' +
           '<span class="pill">' + esc(game.category) + '</span>' +
+          (game.version ? '<span class="pill ver">' + esc(game.version) + '</span>' : '') +
+          (game.ci ? '<span class="pill ' + (game.ci.status === 'pass' ? 'ci-ok' : 'ci-bad') + '">CI ' +
+            game.ci.pass + '/' + game.ci.total + (game.ci.status === 'pass' ? ' 通过' : ' 有警告') + '</span>' : '') +
           (game.hasCode ? '<span class="pill">站内代码</span>' : '') +
           (game.broken ? '<span class="pill warn">入口全部失效</span>' : '') +
           (game.reviewStatus === 'pending' ? '<span class="pill warn">审核中，仅自己和管理员可见</span>' : '') +
@@ -337,6 +379,8 @@
         '<h1>' + esc(game.title) + '</h1>' +
         '<div class="meta">' +
           '<span>作者 <a href="/#/u/' + game.owner.id + '">' + esc(game.owner.name) + '</a></span>' +
+          (game.orgName ? '<span>组织 <a href="/#/org/' + esc(game.orgId || '') + '">' + esc(game.orgName) + '</a></span>' : '') +
+          ((game.collaborators || []).length ? '<span>协作 ' + game.collaborators.length + ' 人</span>' : '') +
           '<span>👁 ' + game.views + ' 次浏览</span>' +
           '<span>★ ' + game.favoriteCount + '</span>' +
           '<span>♥ ' + game.likeCount + '</span>' +
@@ -358,6 +402,7 @@
         '<p class="sub">打开后会记录一次点击，帮助作者了解入口表现</p>' +
         '<div class="entries">' + entries + '</div>' +
       '</div>' +
+      collabSection() +
       ratingCard() +
       commentCard() +
       (game.related && game.related.length
@@ -368,6 +413,139 @@
           game.more.map(relatedCard).join('') + '</div></div>' : '');
 
     bind();
+    initCollab();
+  }
+
+  /* ---------- 协作 / 质量 ---------- */
+  function ciBlock() {
+    if (!game.ci) return '';
+    const checks = (game.ci.checks || []).map((c) =>
+      '<div class="check"><span class="' + ((c.ok !== undefined ? c.ok : c.pass) ? 'ok' : 'no') + '">' +
+        ((c.ok !== undefined ? c.ok : c.pass) ? '✔' : '✖') + '</span>' +
+        '<span class="t">' + esc(c.name || '') + (c.detail ? ' <span class="d">' + esc(c.detail) + '</span>' : '') + '</span></div>'
+    ).join('');
+    return '<h2>质量检查 CI</h2>' +
+      '<p class="sub">最近一次自动检查：' + game.ci.pass + '/' + game.ci.total + ' 通过' +
+        (game.ci.at ? ' · ' + timeText(game.ci.at) : '') +
+        (game.ci.version ? ' · 对应版本 ' + esc(game.ci.version) : '') + '</p>' +
+      '<div>' + checks + '</div>';
+  }
+
+  function orgBlock() {
+    const rows = [];
+    if (game.orgName) rows.push('<span class="k">所属组织</span><span class="v"><a href="/#/org/' + esc(game.orgId || '') + '">' + esc(game.orgName) + '</a></span>');
+    rows.push('<span class="k">作者</span><span class="v">' + esc(game.owner.name) + '</span>');
+    if ((game.collaborators || []).length) {
+      rows.push('<span class="k">协作者</span><span class="v">' +
+        game.collaborators.map((c) => '<span class="chip">' + esc(c.name || c.username || c) + '</span>').join('') + '</span>');
+    }
+    if (game.forkOf) rows.push('<span class="k">派生自</span><span class="v">' + esc(game.forkOf) + '</span>');
+    return '<h2>协作</h2><p class="sub">有权限的人可以直接改代码，其他人可以提交 PR 由维护者合并</p>' +
+      '<div class="kv">' + rows.join('') + '</div>';
+  }
+
+  function prFormHTML() {
+    if (!me) return '<p class="sub" style="margin-top:12px">登录后可以给这个作品提交 PR。</p>';
+    return '<div class="prform">' +
+      '<input id="prTitle" type="text" maxlength="80" placeholder="这次改了什么（PR 标题）" />' +
+      '<textarea id="prBody" rows="2" maxlength="500" placeholder="补充说明（可选）"></textarea>' +
+      '<div class="row">' +
+        '<input id="prVersion" type="text" maxlength="20" placeholder="顺带改版本号，如 v1.2.0（可选）" />' +
+        '<input id="prTitleNew" type="text" maxlength="40" placeholder="改作品名（可选）" />' +
+      '</div>' +
+      '<textarea id="prCode" rows="6" placeholder="粘贴新的 HTML 代码（可选，留空只改上面这些信息）"></textarea>' +
+      '<div><button class="btn primary" id="prSubmit" type="button">提交 PR</button></div>' +
+    '</div>';
+  }
+
+  function gitBlock() {
+    if (!game.canManage) return '';
+    const base = location.origin;
+    return '<h2 style="margin-top:18px">用 git 协作</h2>' +
+      '<p class="sub">仓库地址用「用户名 + 令牌」当密码；推上去会自动同步成作品代码并重跑 CI</p>' +
+      '<div class="gitbox"><pre>git clone ' + base + '/git/' + game.id + '.git' + '\n' +
+        'cd ' + game.id + '\n' +
+        'git remote set-url origin https://&lt;用户名&gt;:&lt;令牌&gt;@' + location.host + '/git/' + game.id + '.git\n' +
+        'git push origin HEAD:main</pre></div>';
+  }
+
+  function collabSection() {
+    return '<div class="section" id="collabSec">' +
+      ciBlock() +
+      (ciBlock() ? '<div style="height:18px"></div>' : '') +
+      orgBlock() +
+      '<h2 style="margin-top:18px">拉取请求 PR</h2>' +
+      '<p class="sub" id="prSub">正在读取…</p>' +
+      '<div id="prList"></div>' +
+      prFormHTML() +
+      gitBlock() +
+    '</div>';
+  }
+
+  async function initCollab() {
+    if (!document.getElementById('prList')) return;
+    let data;
+    try {
+      data = await api('/api/games/' + encodeURIComponent(id) + '/pulls');
+    } catch (err) {
+      document.getElementById('prSub').textContent = '读取 PR 失败：' + err.message;
+      return;
+    }
+    const list = data.pulls || [];
+    const open = list.filter((p) => p.status === 'open').length;
+    document.getElementById('prSub').textContent = list.length
+      ? '共 ' + list.length + ' 个，待合并 ' + open + ' 个'
+      : '还没有 PR。你可以提交一个：改代码、改简介、改版本号都行。';
+    document.getElementById('prList').innerHTML = list.map((p) =>
+      '<div class="pr">' +
+        '<span class="badge ' + p.status + '">' + ({ open: '待合并', merged: '已合并', closed: '已关闭' }[p.status] || p.status) + '</span>' +
+        '<div class="info"><b>' + esc(p.title) + '</b>' +
+          '<span>' + esc(p.author) + ' · ' + timeText(p.createdAt) +
+            (p.changed && p.changed.length ? ' · 改动：' + esc(p.changed.join('、')) : '') +
+            (p.newVersion ? ' · 版本 ' + esc(p.baseVersion || '') + ' → ' + esc(p.newVersion) : '') + '</span></div>' +
+        (p.status === 'open' && data.canMerge
+          ? '<div class="acts"><button class="ok" data-merge="' + p.id + '" type="button">合并</button>' +
+            '<button class="danger" data-close="' + p.id + '" type="button">关闭</button></div>' : '') +
+      '</div>').join('');
+
+    document.querySelectorAll('#prList [data-merge]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        if (!confirm('合并这个 PR？会直接更新作品代码并重跑 CI。')) return;
+        try { await api('/api/pulls/' + b.dataset.merge + '/merge', { method: 'POST' }); toast('已合并'); load(); }
+        catch (err) { toast(err.message, 'err'); }
+      });
+    });
+    document.querySelectorAll('#prList [data-close]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        try { await api('/api/pulls/' + b.dataset.close + '/close', { method: 'POST' }); toast('已关闭'); load(); }
+        catch (err) { toast(err.message, 'err'); }
+      });
+    });
+
+    const sub = document.getElementById('prSubmit');
+    if (sub) {
+      sub.addEventListener('click', async () => {
+        const title = document.getElementById('prTitle').value.trim();
+        if (!title) return toast('写一句改了什么', 'err');
+        const body = {
+          title,
+          body: document.getElementById('prBody').value.trim(),
+          version: document.getElementById('prVersion').value.trim(),
+          newTitle: document.getElementById('prTitleNew').value.trim(),
+          code: document.getElementById('prCode').value
+        };
+        try {
+          sub.disabled = true; sub.textContent = '提交中…';
+          await api('/api/games/' + encodeURIComponent(id) + '/pulls', { method: 'POST', body });
+          toast('PR 已提交');
+          load();
+        } catch (err) {
+          toast(err.message, 'err');
+        } finally {
+          sub.disabled = false; sub.textContent = '提交 PR';
+        }
+      });
+    }
   }
 
   function bind() {
