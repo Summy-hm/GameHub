@@ -283,6 +283,13 @@
   .card-ver .ci{font-size:10.5px;padding:2px 7px;border-radius:6px;
     background:rgba(61,220,151,.12);color:#3ddc97;border:1px solid rgba(61,220,151,.3)}
   .card-ver .ci.bad{background:rgba(255,143,164,.12);color:#ff8fa4;border-color:rgba(255,143,164,.3)}
+  .tok-acts{display:flex;gap:6px;flex-wrap:wrap}
+  #tkResult.flash{animation:pvflash 1.6s ease-out}
+  @keyframes pvflash{
+    0%{box-shadow:0 0 0 0 rgba(124,92,255,.9);border-radius:16px}
+    40%{box-shadow:0 0 0 6px rgba(124,92,255,.35);border-radius:16px}
+    100%{box-shadow:0 0 0 0 rgba(124,92,255,0);border-radius:16px}
+  }
   .form-err{margin:0 0 10px;font-size:12px;color:#ff8fa4;min-height:0}
   .form-err:empty{display:none}
   .token-once .mini{margin-top:2px}
@@ -528,7 +535,7 @@
           <div><span class="dot"></span>外链健康检查，死链自动降权</div>
         </div>
       </div>
-      <div class="brand-foot">GameHub v2 · Node.js 原生服务，零第三方依赖</div>
+      <div class="brand-foot">GameHub v2 · Node.js 原生服务，零第三方依赖<br><span id="buildTag" style="opacity:.55;font-size:11px">构建读取中…</span></div>
     </div>
     <div class="form-pane">
       <div class="tabs">
@@ -642,6 +649,12 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const BUILD_TAG = '20261217c';
+  (function stampBuild() {
+    const el = document.getElementById('buildTag');
+    if (el) el.textContent = '页面构建 ' + BUILD_TAG;
+  })();
+
   const page = $('page');
   const authView = $('authView');
   const appView = $('appView');
@@ -1843,7 +1856,8 @@
   }
 
   /* ---------- 隐私：访问令牌 / 修复代码 ---------- */
-  let pvOnce = '';   // 一次性结果（令牌 / 修复代码）：留在页面顶部，直到刷新或离开
+  let pvBlocks = [];   // 一次性结果（令牌 / 修复代码）：留在页面顶部，直到刷新或离开
+  const pvHTML = () => pvBlocks.map((b) => b.html).join('');
 
   function pvBlock(label, value) {
     return '<div class="token-once">' +
@@ -1851,6 +1865,14 @@
       '<div class="once-value mono">' + esc(value) + '</div>' +
       '<button class="mini" data-copy="' + esc(value) + '" type="button">复制</button>' +
     '</div>';
+  }
+
+  function flashOnce(box) {
+    const el = document.getElementById('tkResult');
+    if (!el) return;
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { el.scrollIntoView(); }
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1800);
   }
 
   async function renderPrivacy(box) {
@@ -1869,12 +1891,14 @@
         '<td class="mono">' + esc(t.prefix) + '</td>' +
         '<td>' + (t.createdAt ? fmtDate(t.createdAt) : '—') + '</td>' +
         '<td>' + (t.lastUsedAt ? ago(t.lastUsedAt) : '从未使用') + '</td>' +
-        '<td><button class="mini danger" data-token-del="' + t.id + '" type="button">撤销</button></td>' +
+        '<td class="tok-acts"><button class="mini" data-token-regen="' + t.id + '" data-token-name="' + esc(t.name) + '" type="button" title="删掉这个令牌并立刻换一个新的，明文直接显示出来">重建</button>' +
+          '<button class="mini danger" data-token-del="' + t.id + '" type="button">撤销</button></td>' +
       '</tr>').join('');
 
     box.innerHTML =
       '<div class="pane-card">' +
         '<h3>访问令牌</h3>' +
+        '<p class="sub" style="color:#6d7997;font-size:11px;margin:-4px 0 10px">页面构建 ' + BUILD_TAG + '</p>' +
         '<p class="hint">令牌用于外部脚本读写你的作品（<code>Authorization: Bearer &lt;token&gt;</code>）。' +
           '<b style="color:#ffcc66">创建后明文就显示在下面这张卡里，先点「复制」保存</b>；' +
           '离开这个页面后就看不到了，只能撤销后重建。</p>' +
@@ -1884,7 +1908,7 @@
           '<button class="btn btn-primary" id="tkCreate" type="button">创建令牌</button>' +
         '</div>' +
         '<p class="form-err" id="tkErr"></p>' +
-        '<div id="tkResult">' + pvOnce + '</div>' +
+        '<div id="tkResult">' + pvHTML() + '</div>' +
         ((data.tokens || []).length
           ? '<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>前缀</th><th>创建</th><th>最近使用</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
           : '<p class="hint">还没有令牌。创建一个就能用 API 拉取、载入作品代码。</p>') +
@@ -1927,11 +1951,17 @@
       btn.textContent = '创建中…';
       try {
         const res = await api('/api/account/tokens', { method: 'POST', body: { name, password } });
-        let block = pvBlock('新令牌「' + (res.name || name || '未命名') + '」· 先复制，离开页面就看不到了', res.token);
-        if (res.recovery) block += pvBlock('修复代码 · 忘记密码时用它重置，同样先保存', res.recovery);
-        pvOnce = block + pvOnce;
+        if (res.recovery) {
+          pvBlocks = pvBlocks.filter((b) => b.kind !== 'recovery');
+          pvBlocks.unshift({ kind: 'recovery', html: pvBlock('修复代码 · 忘记密码时用它重置，同样先保存', res.recovery) });
+        }
+        pvBlocks.unshift({
+          kind: 'token', id: res.tokenId,
+          html: pvBlock('新令牌「' + (res.name || name || '未命名') + '」· 先复制，离开页面就看不到了', res.token)
+        });
         await renderPrivacy(box);
-        toast('令牌已创建，记得复制');
+        flashOnce(box);
+        toast('令牌已创建，记得点复制');
       } catch (err) {
         errBox.textContent = err.message || '创建失败';
         toast(err.message || '创建失败', 'err');
@@ -1940,11 +1970,41 @@
       }
     });
 
+    box.querySelectorAll('[data-token-regen]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const pwd = $('tkPass').value;
+        const errBox = $('tkErr');
+        errBox.textContent = '';
+        if (!pwd) {
+          errBox.textContent = '要重建令牌，先在上面「账号密码」框里填上密码，再点重建';
+          $('tkPass').focus();
+          return;
+        }
+        if (!confirm('重建会删掉这个旧令牌并立刻生成新的，旧令牌马上失效，确定吗？')) return;
+        try {
+          await api('/api/account/tokens/' + b.dataset.tokenRegen, { method: 'DELETE' });
+          const res = await api('/api/account/tokens', { method: 'POST', body: { name: b.dataset.tokenName, password: pwd } });
+          pvBlocks = pvBlocks.filter((x) => !(x.kind === 'token' && x.id === b.dataset.tokenRegen));
+          pvBlocks.unshift({
+            kind: 'token', id: res.tokenId,
+            html: pvBlock('重建后的新令牌「' + (res.name || '') + '」· 先复制，离开页面就看不到了', res.token)
+          });
+          await renderPrivacy(box);
+          flashOnce(box);
+          toast('新令牌已生成，记得点复制');
+        } catch (err) {
+          errBox.textContent = err.message;
+          toast(err.message, 'err');
+        }
+      });
+    });
+
     box.querySelectorAll('[data-token-del]').forEach((b) => {
       b.addEventListener('click', async () => {
         if (!confirm('撤销这个令牌？用它写的脚本会立刻失效。')) return;
         try {
           await api('/api/account/tokens/' + b.dataset.tokenDel, { method: 'DELETE' });
+          pvBlocks = pvBlocks.filter((x) => !(x.kind === 'token' && x.id === b.dataset.tokenDel));
           toast('已撤销');
           await renderPrivacy(box);
         } catch (err) {
@@ -1963,9 +2023,11 @@
       }
       try {
         const res = await api('/api/account/recovery', { method: 'POST', body: { password } });
-        pvOnce = pvBlock('新的修复代码（旧的已失效）· 先复制保存', res.recovery) + pvOnce;
+        pvBlocks = pvBlocks.filter((x) => x.kind !== 'recovery');
+        pvBlocks.unshift({ kind: 'recovery', html: pvBlock('新的修复代码（旧的已失效）· 先复制保存', res.recovery) });
         await renderPrivacy(box);
-        toast('修复代码已重新生成');
+        flashOnce(box);
+        toast('修复代码已重新生成，记得点复制');
       } catch (err) {
         errBox.textContent = err.message;
         toast(err.message, 'err');

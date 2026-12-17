@@ -2873,7 +2873,8 @@ function serveFile(res, filePath) {
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400',
+      'Cache-Control': ext === '.html' ? 'no-store, no-cache, must-revalidate' : 'public, max-age=86400',
+      ...(ext === '.html' ? { Pragma: 'no-cache', Expires: '0' } : {}),
       'X-Content-Type-Options': 'nosniff'
     });
     fs.createReadStream(filePath).pipe(res);
