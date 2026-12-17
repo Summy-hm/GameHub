@@ -71,7 +71,9 @@ Dockerfile           # node:22-alpine，PORT=3000
 | GET | `/api/oauth/:provider/callback` | 授权回调：登录或绑定，成功后回首页 |
 | POST | `/api/phone/code` `/api/phone/login` | 手机号验证码 / 手机号登录（首次带 username） |
 | GET/POST | `/api/account/links` `/unlink` `/phone/code` `/phone/bind` | 账号绑定管理 |
-| POST | `/api/admin/oauth` | 管理员保存平台 Client ID / Secret |
+| GET | `/api/oauth/wechat/qr` `/poll` | 微信扫码二维码 / 扫码状态轮询 |
+| POST | `/api/auth/token` | 用 Gitee / GitHub 令牌直读账号登录或绑定 |
+| POST | `/api/admin/oauth` | 管理员保存微信 AppID / AppSecret |
 
 ## 部署提醒
 
@@ -93,8 +95,10 @@ Dockerfile           # node:22-alpine，PORT=3000
 - 权限不足时接口返回 `code: "no_scope"`，前端会把缺失的权限和当前 scope 提示出来；
   令牌失效返回 `code: "invalid_token"`。
 
-**微信：必须跳转授权**，需要开放平台「网站应用」的 AppID / AppSecret（企业资质），
-回调地址 `https://<域名>/api/oauth/wechat/callback`；公众号网页授权是另一套（`snsapi_userinfo`）。
+**微信：站内二维码扫码**，需要开放平台「网站应用」的 AppID / AppSecret（企业主体 + 已备案域名），
+回调地址填 `https://<域名>/api/oauth/wechat/callback`，该域名还要加进开放平台的授权回调域。
+点「微信」按钮后站内弹层直接出码（优先 `WxLogin` SDK，失败自动退回 iframe 内嵌 `qrconnect` 页面），
+扫码确认后前端轮询 `/api/oauth/wechat/poll` 自动完成登录或绑定。
 
 - 微信的 AppID / AppSecret 可用环境变量 `WECHAT_APP_ID / WECHAT_APP_SECRET`，
   或由管理员在「我的 → 账号与安全」里填（存 `db.json`）。

@@ -1142,6 +1142,48 @@ async function handleApi(req, res, pathname) {
     return sendJSON(res, 200, { ok: true, providers: links.providers, hasPhone: !!(viewer && viewer.phone) });
   }
 
+  /* 微信内嵌二维码：站内出码，扫码后直接回调本站 */
+  if (pathname === '/api/oauth/wechat/qr' && method === 'GET') {
+    const cfg = oauthCfg('wechat');
+    if (!cfg.ready) {
+      return sendJSON(res, 400, {
+        ok: false,
+        code: 'not_configured',
+        message: '微信二维码需要开放平台「网站应用」的 AppID / AppSecret，站长还没配'
+      });
+    }
+    const viewer = getSessionUser(req);
+    const state = crypto.randomBytes(16).toString('hex');
+    OAUTH_STATE.set(state, { provider: 'wechat', exp: now() + 600e3, linkUserId: viewer ? viewer.id : '' });
+    const redirectUri = oauthBase(req) + '/api/oauth/wechat/callback';
+    const qrUrl = 'https://open.weixin.qq.com/connect/qrconnect?appid=' + encodeURIComponent(cfg.clientId) +
+      '&redirect_uri=' + encodeURIComponent(redirectUri) +
+      '&response_type=code&scope=snsapi_login&state=' + state + '#wechat_redirect';
+    return sendJSON(res, 200, {
+      ok: true,
+      appid: cfg.clientId,
+      state,
+      redirectUri,
+      qrUrl,
+      binding: !!viewer,
+      expireIn: 600
+    });
+  }
+
+  if (pathname === '/api/oauth/wechat/poll' && method === 'GET') {
+    const state = String(qp.get('state') || '');
+    const rec = OAUTH_STATE.get(state);
+    if (!rec) return sendJSON(res, 200, { ok: true, status: 'expired' });
+    if (rec.done) {
+      return sendJSON(res, 200, {
+        ok: true, status: 'done', binding: !!rec.done.binding,
+        user: rec.done.userId ? publicUser(db.users.find((u) => u.id === rec.done.userId) || {}) : null
+      });
+    }
+    if (rec.exp < now()) return sendJSON(res, 200, { ok: true, status: 'expired' });
+    return sendJSON(res, 200, { ok: true, status: 'pending' });
+  }
+
   const oauthStart = pathname.match(/^\/api\/oauth\/(gitee|github|wechat)\/start$/);
   if (oauthStart && method === 'GET') {
     const provider = oauthStart[1];
@@ -1186,6 +1228,10 @@ async function handleApi(req, res, pathname) {
     const rec = OAUTH_STATE.get(state);
     if (!rec || rec.provider !== provider || rec.exp < now()) return fail('授权状态已过期，请重新点一次');
     OAUTH_STATE.delete(state);
+    /* 微信二维码轮询需要知道这次授权已经完成 */
+    if (provider === 'wechat') {
+      OAUTH_STATE.set(state, { provider, exp: now() + 120e3, linkUserId: rec.linkUserId, done: { at: now() } });
+    }
     if (qp.get('error')) return fail('你取消了 ' + cfg.meta.label + ' 授权');
     const code = String(qp.get('code') || '');
     if (!code) return fail('授权没有返回 code');
@@ -1223,6 +1269,9 @@ async function handleApi(req, res, pathname) {
     bindOauth(target, provider, profile);
     target.lastLoginAt = now();
     saveDB();
+    if (provider === 'wechat' && OAUTH_STATE.get(state)) {
+      OAUTH_STATE.get(state).done = { at: now(), userId: target.id, binding: !!rec.linkUserId };
+    }
     res.writeHead(302, {
       Location: '/index.html#/home',
       'Set-Cookie': sessionCookie(req, createSessionToken(target.id), SESSION_TTL / 1000)

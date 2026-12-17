@@ -48,6 +48,12 @@
   .phone-line{display:flex;gap:8px}
   .phone-line input{flex:1;min-width:0}
   .phone-line .btn{flex:0 0 auto;padding:0 14px;font-size:12.5px;white-space:nowrap}
+  .wx-box{width:min(400px,92vw);text-align:center}
+  .wx-box .hint{text-align:left}
+  .wx-qr{display:flex;align-items:center;justify-content:center;min-height:360px;padding:10px;
+    border-radius:14px;background:#fff;overflow:hidden}
+  .wx-loading{color:#5b6478;font-size:13px}
+  .wx-box .bp-acts{justify-content:center}
   .bp-box{width:min(420px,92vw);padding:22px;border-radius:18px;border:1px solid var(--line);
     background:#12141d;box-shadow:0 30px 80px rgba(0,0,0,.6)}
   .bp-box h3{margin:0 0 16px;font-size:17px}
@@ -858,6 +864,114 @@
     box.classList.add('show');
   }
 
+  /* 微信扫码：站内出二维码，扫码确认后自动登录 / 绑定 */
+  function loadWxSdk() {
+    return new Promise((resolve, reject) => {
+      if (window.WxLogin) return resolve();
+      const old = document.getElementById('wxSdk');
+      if (old) {
+        old.addEventListener('load', () => resolve());
+        old.addEventListener('error', () => reject(new Error('sdk')));
+        return;
+      }
+      const sc = document.createElement('script');
+      sc.id = 'wxSdk';
+      sc.src = 'https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js';
+      sc.onload = () => resolve();
+      sc.onerror = () => reject(new Error('sdk'));
+      document.head.appendChild(sc);
+      setTimeout(() => { if (!window.WxLogin) reject(new Error('sdk')); }, 6000);
+    });
+  }
+
+  function openWechatQr(isBind) {
+    let mask = document.getElementById('wxMask');
+    if (mask) mask.remove();
+    mask = document.createElement('div');
+    mask.id = 'wxMask';
+    mask.className = 'pv-mask on';
+    mask.innerHTML =
+      '<div class="bp-box wx-box">' +
+        '<h3>' + (isBind ? '绑定微信' : '微信扫码登录') + '</h3>' +
+        '<p class="hint" style="margin:0 0 12px">用手机微信扫下面的二维码，手机上点「确认登录」即可。' +
+          '二维码 10 分钟内有效，过期点「刷新二维码」。</p>' +
+        '<div class="wx-qr" id="wxQrBox"><div class="wx-loading">正在生成二维码…</div></div>' +
+        '<p class="hint" id="wxTip"></p>' +
+        '<div class="bp-acts">' +
+          '<button class="btn btn-ghost" id="wxRefresh" type="button">刷新二维码</button>' +
+          '<button class="btn btn-ghost" id="wxClose" type="button">关闭</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(mask);
+
+    let timer = null;
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+    const close = () => { stop(); mask.remove(); };
+    mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'wxClose') close(); });
+
+    async function start() {
+      stop();
+      const box = $('wxQrBox');
+      const tip = $('wxTip');
+      box.innerHTML = '<div class="wx-loading">正在生成二维码…</div>';
+      tip.textContent = '';
+      let d;
+      try {
+        const r = await fetch('/api/oauth/wechat/qr', { credentials: 'same-origin', cache: 'no-store' });
+        d = await r.json();
+      } catch (e) {
+        d = { ok: false, message: '请求失败，检查一下网络' };
+      }
+      if (!d.ok) {
+        box.innerHTML = '<div class="wx-loading">二维码不可用</div>';
+        tip.textContent = d.message || '生成二维码失败';
+        return;
+      }
+      try {
+        await loadWxSdk();
+        box.innerHTML = '<div id="wxQrInner"></div>';
+        new WxLogin({
+          self_redirect: false,
+          id: 'wxQrInner',
+          appid: d.appid,
+          scope: 'snsapi_login',
+          redirect_uri: d.redirectUri,
+          state: d.state,
+          style: 'black',
+          href: ''
+        });
+      } catch (e) {
+        box.innerHTML = '<iframe src="' + d.qrUrl + '" width="300" height="400" frameborder="0" ' +
+          'scrolling="no" style="border:0;background:#fff;border-radius:8px"></iframe>';
+        tip.textContent = '微信脚本没加载出来，已用内嵌页面显示二维码。';
+      }
+
+      timer = setInterval(async () => {
+        try {
+          const rr = await fetch('/api/oauth/wechat/poll?state=' + d.state, { credentials: 'same-origin', cache: 'no-store' });
+          const pd = await rr.json();
+          if (pd.status === 'done') {
+            stop();
+            close();
+            if (pd.binding || isBind) {
+              toast('微信已绑定', 'ok');
+              renderMe('games');
+            } else {
+              toast('微信登录成功', 'ok');
+              location.href = '/index.html#/home';
+            }
+          } else if (pd.status === 'expired') {
+            stop();
+            tip.textContent = '二维码过期了，点「刷新二维码」再来一次。';
+          }
+        } catch (e) {}
+      }, 2500);
+    }
+
+    $('wxRefresh').addEventListener('click', start);
+    start();
+  }
+
   async function refreshOauthButtons() {
     let providers = {};
     try {
@@ -878,15 +992,7 @@
   document.querySelectorAll('[data-oauth]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const p = btn.dataset.oauth;
-      if (p === 'wechat') {
-        const info = (state.providers || {})[p];
-        if (!info || !info.ready) {
-          showAuthError('微信登录需要开放平台「网站应用」权限（AppID / AppSecret），站长在「我的 → 账号与安全」里配好后即可直接跳转授权。');
-          return;
-        }
-        location.href = '/api/oauth/wechat/start';
-        return;
-      }
+      if (p === 'wechat') return openWechatQr();
       openTokenLogin(p);
     });
   });
@@ -1401,12 +1507,7 @@
     bindOauthBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const p = btn.dataset.bindOauth;
-        if (p === 'wechat') {
-          const info = ((me.links || {}).providers || {})[p];
-          if (!info || !info.ready) return toast('微信还没配 AppID / AppSecret', 'err');
-          location.href = '/api/oauth/wechat/start';
-          return;
-        }
+        if (p === 'wechat') return openWechatQr(true);
         openTokenLogin(p, 'bind');
       });
     });
