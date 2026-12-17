@@ -16,6 +16,7 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const FILE_DIR = path.join(DATA_DIR, 'files');   // 上传后作为游戏入口的文件
+const BLOB_DIR = path.join(DATA_DIR, 'blob');    // 代码工作台上传的文件，短 ID 直链 /blob/<8hex>.<ext>
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 
@@ -126,6 +127,7 @@ function newestBackup() {
 function loadDB() {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   fs.mkdirSync(FILE_DIR, { recursive: true });
+  fs.mkdirSync(BLOB_DIR, { recursive: true });
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   try {
     if (fs.existsSync(DB_FILE)) {
@@ -637,6 +639,20 @@ function saveGameFile(buf, rawName) {
   const name = crypto.randomBytes(8).toString('hex') + '.' + ext;
   fs.writeFileSync(path.join(FILE_DIR, name), buf);
   return { name: name, original: base };
+}
+
+function saveBlob(buf, rawName) {
+  if (!buf.length) return { error: '文件内容为空' };
+  if (buf.length > 12 * 1024 * 1024) return { error: '单个文件需小于 12MB' };
+  const base = String(rawName || 'index.html').split(/[\\/]/).pop();
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(base);
+  const ext = (m ? m[1] : 'html').toLowerCase();
+  if (!GAME_FILE_EXT.includes(ext)) return { error: '不支持的文件类型：.' + ext };
+  fs.mkdirSync(BLOB_DIR, { recursive: true });
+  const id = crypto.randomBytes(4).toString('hex');
+  const name = id + '.' + ext;
+  fs.writeFileSync(path.join(BLOB_DIR, name), buf);
+  return { id, name, ext, original: base };
 }
 
 function removeScreenshot(url) {
@@ -1844,6 +1860,26 @@ async function handleApi(req, res, pathname) {
     });
   }
 
+  /* 代码工作台：单个文件上传，返回 /blob/<8hex>.<ext> 直链 */
+  if (pathname === '/api/blob/upload' && method === 'POST') {
+    const user = getSessionUser(req);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('blob:' + user.id, 80, 3600e3)) return sendJSON(res, 429, { ok: false, message: '上传太频繁，歇一会' });
+    const buf = await readRawBody(req, 12 * 1024 * 1024);
+    const saved = saveBlob(buf, qp.get('name') || 'index.html');
+    if (saved.error) return sendJSON(res, 400, { ok: false, message: saved.error });
+    const host = req.headers.host || ('localhost:' + PORT);
+    const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+    return sendJSON(res, 200, {
+      ok: true,
+      id: saved.id,
+      ext: saved.ext,
+      name: saved.original,
+      path: '/blob/' + saved.name,
+      url: proto + '://' + host + '/blob/' + saved.name
+    });
+  }
+
   /* 发布 */
   if (pathname === '/api/games' && method === 'POST') {
     const user = getSessionUser(req);
@@ -2364,6 +2400,14 @@ function serveGameDoc(req, res, id) {
 
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
+  if (rel.startsWith('/blob/')) {
+    const name = path.basename(rel);
+    if (!/^[a-f0-9]{8}\.[a-z0-9]{1,8}$/.test(name)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('404 Not Found');
+    }
+    return serveFile(res, path.join(BLOB_DIR, name));
+  }
   if (rel.startsWith('/p/')) {
     const name = path.basename(rel);
     if (!/^[a-f0-9]{16}\.[a-z0-9]{1,8}$/.test(name)) {

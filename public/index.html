@@ -296,6 +296,39 @@
   .entry-tabs button:hover{color:#d8d1ff;border-color:rgba(124,92,255,.4)}
   .entry-tabs button.on{background:linear-gradient(135deg,#7c5cff,#4d8bff);color:#fff;
     border-color:transparent;box-shadow:0 6px 18px rgba(124,92,255,.35)}
+  .ide{display:flex;gap:12px;border:1px solid var(--line);border-radius:14px;overflow:hidden;
+    background:rgba(0,0,0,.22);min-height:420px}
+  .ide-side{flex:0 0 210px;display:flex;flex-direction:column;border-right:1px solid var(--line);
+    background:rgba(255,255,255,.02);min-width:0}
+  .ide-side-head{display:flex;align-items:center;gap:6px;padding:9px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .ide-side-head b{font-size:12px;color:#9aa6c4;flex:1;font-weight:500}
+  .ide-side-head .mini{padding:4px 8px;font-size:11px}
+  .ide-tree{flex:1;overflow:auto;padding:6px 0;max-height:340px}
+  .tree-row{display:flex;align-items:center;gap:5px;padding:5px 8px;font-size:12.5px;color:#c6d0e6;
+    cursor:pointer;border-radius:6px;margin:1px 6px;white-space:nowrap;overflow:hidden}
+  .tree-row:hover{background:rgba(124,92,255,.14);color:#fff}
+  .tree-row.sel{background:rgba(124,92,255,.26);color:#fff}
+  .tree-row .tw{width:10px;color:#7c89a8;font-size:10px;flex:0 0 10px}
+  .tree-row .ico{font-size:11px}
+  .tree-row .nm{overflow:hidden;text-overflow:ellipsis}
+  .tree-empty{padding:16px 12px;font-size:12px;color:#6f7c9c;line-height:1.8}
+  .ide-side-foot{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .ide-side-foot .mini{padding:5px 9px;font-size:11px;cursor:pointer}
+  .ide-main{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px}
+  .ide-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;
+    font-size:12px;color:#9aa6c4;font-family:ui-monospace,Menlo,monospace;overflow:hidden}
+  .ide-head #ideActive{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ide-main #gCode{flex:1;min-height:300px;border-radius:10px}
+  .ide-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:9px}
+  .ide-foot select{width:auto;min-width:130px}
+  .ide-up{margin-left:auto;padding:9px 16px;font-size:12.5px}
+  @media (max-width:760px){
+    .ide{flex-direction:column;min-height:0}
+    .ide-side{flex:0 0 auto;border-right:0;border-bottom:1px solid var(--line)}
+    .ide-tree{max-height:170px}
+    .ide-up{margin-left:0;width:100%}
+    .ide-foot{justify-content:flex-start}
+  }
   .code-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:9px}
   .code-bar select{width:auto;min-width:150px}
   #gCode{width:100%;min-height:340px;resize:vertical;padding:13px 14px;border-radius:12px;
@@ -2150,19 +2183,38 @@
               '<p class="counter" style="margin:8px 0 0">填网址，或点「上传文件」把 HTML / 图片 / 音频传到服务器，用它的直链当入口，所有人打开都是同一个文件；填好可以点「预览」先看一眼。</p>' +
             '</div>' +
             '<div id="codePane" style="display:none">' +
-              '<div class="code-bar">' +
-                '<select id="codeTpl">' +
-                  '<option value="">选择模板…</option>' +
-                  '<option value="basic">基础 HTML 模板</option>' +
-                  '<option value="clicker">增量点击器（带升级）</option>' +
-                  '<option value="breakout">Canvas 打砖块</option>' +
-                '</select>' +
-                '<button class="mini" id="codeRun" type="button">▶ 运行预览</button>' +
-                '<button class="mini" id="codeFull" type="button">⛶ 新窗口试玩</button>' +
-                '<span class="counter" id="codeInfo" style="margin-left:auto">0 行 · 0 KB</span>' +
+              '<div class="ide">' +
+                '<div class="ide-side">' +
+                  '<div class="ide-side-head"><b>文件树</b>' +
+                    '<button class="mini" id="ideNewFile" type="button">＋文件</button>' +
+                    '<button class="mini" id="ideNewDir" type="button">＋文件夹</button>' +
+                  '</div>' +
+                  '<div class="ide-tree" id="ideTree"></div>' +
+                  '<div class="ide-side-foot">' +
+                    '<label class="mini" for="ideImport">📄 导入文件</label>' +
+                    '<label class="mini" for="ideImportDir">📁 导入文件夹</label>' +
+                  '</div>' +
+                  '<input id="ideImport" type="file" multiple hidden />' +
+                  '<input id="ideImportDir" type="file" webkitdirectory multiple hidden />' +
+                '</div>' +
+                '<div class="ide-main">' +
+                  '<div class="ide-head"><span id="ideActive">还没有文件</span>' +
+                    '<span class="counter" id="codeInfo">0 行 · 0.0 KB</span></div>' +
+                  '<textarea id="gCode" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="点左边「＋文件」新建，或导入本地文件 / 文件夹，也可以直接选一个模板开始。"></textarea>' +
+                  '<div class="ide-foot">' +
+                    '<select id="codeTpl">' +
+                      '<option value="">选择模板…</option>' +
+                      '<option value="basic">基础 HTML 模板</option>' +
+                      '<option value="clicker">增量点击器（带升级）</option>' +
+                      '<option value="breakout">Canvas 打砖块</option>' +
+                    '</select>' +
+                    '<button class="mini" id="codeRun" type="button">▶ 预览</button>' +
+                    '<button class="mini" id="codeFull" type="button">⛶ 新窗口</button>' +
+                    '<button class="btn btn-primary ide-up" id="codeUpload" type="button">⬆ 上传到 GameHub</button>' +
+                  '</div>' +
+                  '<p class="counter" style="margin:8px 0 0">选中一个文件或文件夹后上传，会自动切到「网址」页并把入口填好，形如 <b>/blob/8位ID.后缀</b>。上传文件夹时以 index.html 为入口，里面的相对引用会自动换成直链。</p>' +
+                '</div>' +
               '</div>' +
-              '<textarea id="gCode" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在这里写 HTML / CSS / JS，直接就是一个能玩的游戏。按 Tab 缩进。"></textarea>' +
-              '<p class="counter" style="margin:8px 0 0">代码会存进 GameHub，作品入口自动变成站内页 <b>/g/作品ID</b>，谁都能点进去玩；代码最多 200KB。想改回外链，把代码清空保存即可。</p>' +
             '</div>' +
             '<input id="entryFile" type="file" hidden accept=".html,.htm,.js,.css,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.txt,.md,.mp3,.ogg,.wav,.mp4,.webm,.glb,.gltf,.wasm,.zip,.ico" /></div>' +
           '<div class="form-actions">' +
@@ -2340,16 +2392,153 @@
       }
     });
 
-    /* ---- 代码编辑 ---- */
-    function updateCodeInfo() {
-      const val = codeEl.value;
-      const bytes = new Blob([val]).size;
-      $('codeInfo').textContent = val.split('\n').length + ' 行 · ' + (bytes / 1024).toFixed(1) + ' KB / 200 KB';
+    /* ---- 代码工作台：文件树 ---- */
+    let tree = initCode ? [{ path: 'index.html', content: initCode, file: null }] : [];
+    let activePath = tree.length ? tree[0].path : '';
+    let selDir = '';
+    let uploaded = false;
+    const openDirs = new Set();
+
+    const TEXT_EXT = /\.(html?|js|mjs|css|json|txt|md|svg|csv)$/i;
+    const MIME_BY_EXT = {
+      html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
+      js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+      css: 'text/css; charset=utf-8', json: 'application/json', txt: 'text/plain; charset=utf-8',
+      md: 'text/markdown; charset=utf-8', svg: 'image/svg+xml',
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+      mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm'
+    };
+    const mimeOf = (p) => MIME_BY_EXT[(String(p).split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+
+    const byPath = (path) => tree.find((f) => f.path === path);
+    const isDirPath = (path) => tree.some((f) => f.dir && f.path === path);
+    const underDir = (path) => tree.filter((f) => !f.dir && f.path.indexOf(path + '/') === 0);
+
+    function parentOf(path) {
+      const i = path.lastIndexOf('/');
+      return i < 0 ? '' : path.slice(0, i);
     }
 
-    if (initCode) codeEl.value = initCode;
-    updateCodeInfo();
-    codeEl.addEventListener('input', updateCodeInfo);
+    function ensureDirs(path) {
+      let cur = '';
+      path.split('/').slice(0, -1).forEach((part) => {
+        cur = cur ? cur + '/' + part : part;
+        if (!byPath(cur)) tree.push({ path: cur, dir: true });
+        openDirs.add(cur);
+      });
+    }
+
+    function renderTree() {
+      const root = { dirs: new Map(), files: [] };
+      const walk = (path, node) => {
+        tree.filter((f) => parentOf(f.path) === path).forEach((f) => {
+          if (f.dir) {
+            if (!node.dirs.has(f.path)) node.dirs.set(f.path, { dirs: new Map(), files: [] });
+          } else {
+            node.files.push(f);
+          }
+        });
+      };
+      walk('', root);
+      const fill = (node, path) => {
+        node.dirs.forEach((child, dirPath) => {
+          walk(dirPath, child);
+          fill(child, dirPath);
+        });
+      };
+      fill(root, '');
+
+      function html(node, depth) {
+        let out = '';
+        [...node.dirs.keys()].sort().forEach((dirPath) => {
+          const name = dirPath.split('/').pop();
+          const open = openDirs.has(dirPath);
+          out += '<div class="tree-row dir' + (selDir === dirPath ? ' sel' : '') + '" data-dir="' + esc(dirPath) + '" style="padding-left:' + (8 + depth * 12) + 'px">' +
+            '<span class="tw">' + (open ? '▾' : '▸') + '</span><span class="ico">📁</span>' +
+            '<span class="nm">' + esc(name) + '</span></div>';
+          if (open) out += html(node.dirs.get(dirPath), depth + 1);
+        });
+        node.files.sort((a, b) => a.path.localeCompare(b.path)).forEach((f) => {
+          const name = f.path.split('/').pop();
+          out += '<div class="tree-row file' + (activePath === f.path ? ' sel' : '') + '" data-file="' + esc(f.path) + '" style="padding-left:' + (8 + depth * 12) + 'px">' +
+            '<span class="tw"></span><span class="ico">' + (TEXT_EXT.test(f.path) ? '📄' : '🖼') + '</span>' +
+            '<span class="nm">' + esc(name) + '</span></div>';
+        });
+        return out;
+      }
+
+      const htmlStr = html(root, 0);
+      $('ideTree').innerHTML = htmlStr || '<div class="tree-empty">还没有文件，点上面「＋文件」或导入</div>';
+      $('ideTree').querySelectorAll('[data-dir]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const path = el.dataset.dir;
+          if (openDirs.has(path)) openDirs.delete(path); else openDirs.add(path);
+          selDir = path;
+          renderTree();
+        });
+      });
+      $('ideTree').querySelectorAll('[data-file]').forEach((el) => {
+        el.addEventListener('click', () => openFile(el.dataset.file));
+      });
+    }
+
+    function syncActive() {
+      if (!activePath) return;
+      const item = byPath(activePath);
+      if (item && !item.dir && !item.file) item.content = codeEl.value;
+    }
+
+    function updateCodeInfo() {
+      const val = codeEl.value;
+      $('codeInfo').textContent = val.split('\n').length + ' 行 · ' + (new Blob([val]).size / 1024).toFixed(1) + ' KB';
+    }
+
+    function openFile(path) {
+      syncActive();
+      const item = byPath(path);
+      if (!item || item.dir) return;
+      activePath = path;
+      selDir = '';
+      codeEl.value = item.file ? '' : (item.content || '');
+      codeEl.disabled = !!item.file;
+      $('ideActive').textContent = path + (item.file ? '（二进制文件，不在这里编辑）' : '');
+      renderTree();
+      updateCodeInfo();
+    }
+
+    function newFileName(prefix) {
+      const name = prompt(prefix === 'dir' ? '新建文件夹，例如 src' : '新建文件，例如 index.html 或 js/game.js', prefix === 'dir' ? 'src' : 'index.html');
+      if (!name) return '';
+      const clean = String(name).replace(/^\/+/, '').replace(/\/{2,}/g, '/').trim();
+      if (!clean) return '';
+      let path = clean;
+      if (selDir && path.indexOf(selDir + '/') !== 0) path = selDir + '/' + path;
+      return path;
+    }
+
+    $('ideNewFile').addEventListener('click', () => {
+      const path = newFileName('file');
+      if (!path) return;
+      if (byPath(path)) return toast('这个路径已经有了', 'err');
+      if (!/\.[A-Za-z0-9]{1,8}$/.test(path)) path += '.html';
+      ensureDirs(path);
+      tree.push({ path, content: '', file: null });
+      openFile(path);
+      toast('已新建 ' + path, 'ok');
+    });
+
+    $('ideNewDir').addEventListener('click', () => {
+      const path = newFileName('dir');
+      if (!path) return;
+      if (byPath(path)) return toast('这个文件夹已经有了', 'err');
+      ensureDirs(path + '/x');
+      if (!byPath(path)) tree.push({ path, dir: true });
+      openDirs.add(path);
+      selDir = path;
+      renderTree();
+    });
+
+    codeEl.addEventListener('input', () => { syncActive(); updateCodeInfo(); });
     codeEl.addEventListener('keydown', (e) => {
       if (e.key !== 'Tab') return;
       e.preventDefault();
@@ -2357,31 +2546,204 @@
       const end = codeEl.selectionEnd;
       codeEl.value = codeEl.value.slice(0, start) + '  ' + codeEl.value.slice(end);
       codeEl.selectionStart = codeEl.selectionEnd = start + 2;
+      syncActive();
       updateCodeInfo();
     });
-    codeEl.addEventListener('scroll', () => {}, { passive: true });
+
+    async function addLocalFile(file, path) {
+      const text = TEXT_EXT.test(path) ? await file.text() : null;
+      ensureDirs(path);
+      const item = { path, content: text === null ? '' : text, file: text === null ? file : null };
+      const i = tree.findIndex((f) => f.path === path);
+      if (i >= 0) tree[i] = item; else tree.push(item);
+      return item;
+    }
+
+    async function importFiles(list, stripTop) {
+      if (!list.length) return;
+      let paths = list.map((f) => (f.webkitRelativePath || f.name).replace(/\\/g, '/'));
+      if (stripTop) {
+        const first = paths[0].split('/')[0];
+        if (paths.every((p) => p.split('/')[0] === first)) paths = paths.map((p) => p.split('/').slice(1).join('/'));
+      }
+      for (let i = 0; i < list.length; i += 1) {
+        if (!paths[i]) continue;
+        await addLocalFile(list[i], paths[i]);
+      }
+      const first = paths.find((p) => /\.html?$/i.test(p)) || paths[0];
+      if (first) openFile(first);
+      toast('已导入 ' + list.length + ' 个文件', 'ok');
+    }
+
+    $('ideImport').addEventListener('change', async () => {
+      await importFiles(Array.from($('ideImport').files || []), false);
+      $('ideImport').value = '';
+    });
+    $('ideImportDir').addEventListener('change', async () => {
+      await importFiles(Array.from($('ideImportDir').files || []), true);
+      $('ideImportDir').value = '';
+    });
 
     $('codeTpl').addEventListener('change', () => {
       const key = $('codeTpl').value;
       if (!key) return;
-      if (codeEl.value.trim() && !confirm('用模板覆盖当前代码？')) { $('codeTpl').value = ''; return; }
-      codeEl.value = CODE_TEMPLATES[key] || '';
+      const hasContent = tree.some((f) => !f.dir && (f.content || '').trim());
+      if (hasContent && !confirm('用模板替换掉 index.html？其他文件保留。')) { $('codeTpl').value = ''; return; }
+      ensureDirs('index.html');
+      const item = byPath('index.html');
+      if (item) { item.content = CODE_TEMPLATES[key] || ''; item.file = null; }
+      else tree.push({ path: 'index.html', content: CODE_TEMPLATES[key] || '', file: null });
       $('codeTpl').value = '';
-      updateCodeInfo();
-      toast('模板已载入，点「运行预览」看看', 'ok');
+      openFile('index.html');
+      toast('模板已载入 index.html，点「预览」看看', 'ok');
     });
 
+    function currentDocForPreview() {
+      if (activePath) syncActive();
+      const htmlFiles = tree.filter((f) => !f.dir && !f.file && /\.html?$/i.test(f.path));
+      if (!htmlFiles.length) return '';
+      const main = htmlFiles.find((f) => /(^|\/)index\.html$/i.test(f.path)) || htmlFiles[0];
+      return main.content || '';
+    }
+
     $('codeRun').addEventListener('click', () => {
-      if (!codeEl.value.trim()) return toast('先写点代码', 'err');
-      openDocPreview(codeEl.value, (titleEl.value || '在线代码') + ' · 预览');
+      const doc = currentDocForPreview();
+      if (!doc.trim()) return toast('先写点代码，或选中一个 HTML 文件', 'err');
+      openDocPreview(doc, (titleEl.value || '在线代码') + ' · 预览');
     });
 
     $('codeFull').addEventListener('click', () => {
-      if (!codeEl.value.trim()) return toast('先写点代码', 'err');
-      const url = URL.createObjectURL(new Blob([codeEl.value], { type: 'text/html' }));
+      const doc = currentDocForPreview();
+      if (!doc.trim()) return toast('先写点代码，或选中一个 HTML 文件', 'err');
+      const url = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
       window.open(url, '_blank', 'noopener');
       setTimeout(() => URL.revokeObjectURL(url), 120000);
     });
+
+    function uploadList() {
+      if (selDir) {
+        const inDir = underDir(selDir);
+        return inDir.length ? inDir : [];
+      }
+      if (activePath) {
+        const item = byPath(activePath);
+        if (item && !item.dir) return [item];
+      }
+      const files = tree.filter((f) => !f.dir);
+      return files.length === 1 ? files : [];
+    }
+
+    const normPath = (p) => {
+      const parts = [];
+      String(p).split('/').forEach((seg) => {
+        if (!seg || seg === '.') return;
+        if (seg === '..') parts.pop();
+        else parts.push(seg);
+      });
+      return parts.join('/');
+    };
+
+    function rewriteRefs(content, filePath, map) {
+      const resolve = (ref) => {
+        if (/^(https?:|data:|blob:|\/\/|#)/i.test(ref)) return ref;
+        if (ref.charAt(0) === '/') return ref;
+        const base = parentOf(filePath);
+        const target = normPath((base ? base + '/' : '') + ref.split('?')[0].split('#')[0]);
+        return map[target] ? map[target] + (ref.indexOf('?') >= 0 ? ref.slice(ref.indexOf('?')) : '') : ref;
+      };
+      return String(content || '')
+        .replace(/(\bsrc\s*=\s*["'])([^"']+)(["'])/gi, (m, a, ref, c) => a + resolve(ref) + c)
+        .replace(/(\bhref\s*=\s*["'])([^"']+)(["'])/gi, (m, a, ref, c) => a + resolve(ref) + c)
+        .replace(/(url\(\s*["']?)([^"')]+)(["']?\s*\))/gi, (m, a, ref, c) => a + resolve(ref) + c);
+    }
+
+    async function postBlob(name, body) {
+      const res = await fetch('/api/blob/upload?name=' + encodeURIComponent(name), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body,
+        credentials: 'same-origin'
+      });
+      const data = await res.json();
+      if (!data.ok) throw new Error(name + '：' + (data.message || '上传失败'));
+      return data;
+    }
+
+    function fillEntry(url, label) {
+      const rows = Array.from($('urlRows').children);
+      let row = rows.find((r) => !r.querySelector('[data-role="url"]').value.trim());
+      if (!row) {
+        if (rows.length >= 8) row = rows[0];
+        else { addRow(); row = $('urlRows').lastElementChild; }
+      }
+      row.querySelector('[data-role="url"]').value = url;
+      const lab = row.querySelector('[data-role="label"]');
+      if (!lab.value.trim()) lab.value = String(label || '在线试玩').slice(0, 20);
+      const tip = row.querySelector('[data-file-name]');
+      if (tip) tip.textContent = '已上传到 /blob/';
+    }
+
+    function pickEntry(results) {
+      const html = results.filter((r) => /\.html?$/i.test(r.path));
+      const index = html.filter((r) => /(^|\/)index\.html$/i.test(r.path))
+        .sort((a, b) => a.path.split('/').length - b.path.split('/').length)[0];
+      return index || html[0] || results[0];
+    }
+
+    $('codeUpload').addEventListener('click', async () => {
+      const list = uploadList();
+      if (!list.length) return toast('先在左边选一个文件或文件夹', 'err');
+      if (list.length > 40) return toast('一次最多 40 个文件', 'err');
+      const btn = $('codeUpload');
+      btn.disabled = true;
+      const map = {};
+      const results = [];
+      let done = 0;
+      try {
+        const assets = list.filter((f) => !/\.html?$/i.test(f.path));
+        const pages = list.filter((f) => /\.html?$/i.test(f.path));
+        for (const item of assets) {
+          btn.textContent = '上传中 ' + (done + 1) + '/' + list.length;
+          const body = item.file ? item.file : new Blob([item.content || ''], { type: mimeOf(item.path) });
+          const data = await postBlob(item.path.split('/').pop(), body);
+          map[item.path] = data.url;
+          results.push({ path: item.path, url: data.url });
+          done += 1;
+        }
+        for (const item of pages) {
+          btn.textContent = '上传中 ' + (done + 1) + '/' + list.length;
+          syncActive();
+          const raw = item.file ? await item.file.text() : (item.content || '');
+          const content = rewriteRefs(raw, item.path, map);
+          const data = await postBlob(item.path.split('/').pop(), new Blob([content], { type: 'text/html; charset=utf-8' }));
+          map[item.path] = data.url;
+          results.push({ path: item.path, url: data.url });
+          done += 1;
+        }
+        const entry = pickEntry(results);
+        fillEntry(entry.url, entry.path.split('/').pop().replace(/\.[^.]+$/, ''));
+        uploaded = true;
+        setTab('link');
+        toast('已上传 ' + results.length + ' 个文件，入口已填好：' + entry.url.replace(/^https?:\/\/[^/]+/, ''), 'ok');
+      } catch (err) {
+        toast(err.message || '上传失败', 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⬆ 上传到 GameHub';
+      }
+    });
+
+    if (activePath) {
+      const first = byPath(activePath);
+      if (first) {
+        codeEl.value = first.content || '';
+        $('ideActive').textContent = activePath;
+      }
+    } else {
+      $('ideActive').textContent = '还没有文件';
+    }
+    renderTree();
+    updateCodeInfo();
 
     setTab(entryTab);
 
@@ -2395,7 +2757,9 @@
       const status = $('gStatus').value;
       const tagList = $('gTags').value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean).slice(0, 6);
       const videoUrl = $('gVideo').value.trim();
-      const code = codeEl.value;
+      syncActive();
+      const htmlFiles = tree.filter((f) => !f.dir && !f.file && /\.html?$/i.test(f.path));
+      const code = (!uploaded && htmlFiles.length === 1) ? (htmlFiles[0].content || '') : '';
       const urlList = Array.from(rows().children).map((row) => ({
         label: row.querySelector('[data-role="label"]').value.trim(),
         url: row.querySelector('[data-role="url"]').value.trim()
@@ -2403,7 +2767,11 @@
 
       if (!title) return toast('请填写游戏名', 'err');
       if (!intro) return toast('请填写简介', 'err');
-      if (!urlList.length && !code.trim()) return toast('填一个入口网址，或者写点代码', 'err');
+      if (!urlList.length && !code.trim()) {
+        return toast(uploaded || tree.some((f) => !f.dir)
+          ? '先点「⬆ 上传到 GameHub」把文件传上去，或回「网址」页填一个入口'
+          : '填一个入口网址，或者写点代码', 'err');
+      }
       for (const u of urlList) if (!/^https?:\/\/\S+$/i.test(u.url)) return toast('网址需以 http:// 或 https:// 开头', 'err');
       if (new Blob([code]).size > 200 * 1024) return toast('代码超过 200KB，删一点再发', 'err');
       if (uploading > 0) return toast('截图还在上传，请稍候', 'err');

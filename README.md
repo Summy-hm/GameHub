@@ -74,6 +74,8 @@ Dockerfile           # node:22-alpine，PORT=3000
 | GET | `/api/oauth/wechat/qr` `/poll` | 微信扫码二维码 / 扫码状态轮询 |
 | POST | `/api/auth/token` | 用 Gitee / GitHub 令牌直读账号登录或绑定 |
 | POST | `/api/admin/oauth` | 管理员保存微信 AppID / AppSecret |
+| POST | `/api/blob/upload?name=<文件名>` | 代码工作台把文件存成直链，返回 `{id, ext, path, url}` |
+| GET | `/blob/<8位ID>.<后缀>` | 上传文件的永久直链（可直接当作品入口） |
 
 ## 部署提醒
 
