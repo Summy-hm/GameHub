@@ -66,6 +66,12 @@ Dockerfile           # node:22-alpine，PORT=3000
 | GET/POST | `/api/users/:id` `/follow` | 作者主页 / 关注 |
 | GET/POST | `/api/admin/reports` `/api/admin/games/:id/hide` | 管理员 |
 | GET | `/api/health` | 健康检查 |
+| GET | `/api/oauth/providers` | 三个平台是否已配置 / 当前账号是否已绑定 |
+| GET | `/api/oauth/:provider/start` | 跳转授权页（gitee / github / wechat） |
+| GET | `/api/oauth/:provider/callback` | 授权回调：登录或绑定，成功后回首页 |
+| POST | `/api/phone/code` `/api/phone/login` | 手机号验证码 / 手机号登录（首次带 username） |
+| GET/POST | `/api/account/links` `/unlink` `/phone/code` `/phone/bind` | 账号绑定管理 |
+| POST | `/api/admin/oauth` | 管理员保存平台 Client ID / Secret |
 
 ## 部署提醒
 
@@ -73,3 +79,21 @@ Dockerfile           # node:22-alpine，PORT=3000
 - 会话密钥在 `data/secret.key`，也可用环境变量 `SESSION_SECRET`；HTTPS 下自动给 Cookie 加 `Secure`。
 - 首个注册的账号自动获得 `admin` 角色，用于处理举报与隐藏作品。
 - 外链健康检查需要出网；若平台限制出网，入口会保留最后一次检测结果。
+
+## 第三方登录配置
+
+站点信息里的回调地址（必须与平台后台完全一致）：
+
+- Gitee：`https://<你的域名>/api/oauth/gitee/callback`
+- GitHub：`https://<你的域名>/api/oauth/github/callback`
+- 微信：`https://<你的域名>/api/oauth/wechat/callback`
+
+填法二选一：管理员在站内「我的 → 账号与安全」直接填（存 `db.json`），或用环境变量
+`GITEE_CLIENT_ID / GITEE_CLIENT_SECRET`、`GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET`、
+`WECHAT_APP_ID / WECHAT_APP_SECRET`（环境变量优先）。
+
+- Gitee：设置 → 第三方应用 → 创建应用，权限勾 `user_info`。
+- GitHub：Settings → Developer settings → OAuth Apps → New OAuth App。
+- 微信：需要开放平台「网站应用」（扫码登录）或公众号网页授权；二维码登录用 `snsapi_login`。
+- 手机号：默认没有短信通道，验证码直接返回给页面并自动填入（方便自测）。
+  接短信服务时设置环境变量 `SMS_WEBHOOK`（POST `{phone, code, sign}`）即可走真实短信。

@@ -35,13 +35,19 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [] };
+let db = { users: [], games: [], reports: [], settings: { oauth: {} } };
 
 function normalizeUser(u) {
-  return Object.assign(
-    { role: 'user', followers: [], following: [], notifications: [], redeemCodes: [], nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString() },
+  const merged = Object.assign(
+    {
+      role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
+      nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
+      phone: '', oauth: {}, avatar: '', hasPassword: true
+    },
     u
   );
+  merged.oauth = merged.oauth && typeof merged.oauth === 'object' ? merged.oauth : {};
+  return merged;
 }
 
 function normalizeGame(g) {
@@ -103,7 +109,8 @@ function readDBFile(file) {
   return {
     users: (parsed.users || []).map(normalizeUser),
     games: (parsed.games || []).map(normalizeGame),
-    reports: parsed.reports || []
+    reports: parsed.reports || [],
+    settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : { oauth: {} }
   };
 }
 
@@ -671,7 +678,7 @@ function readBody(req, limit = 1024 * 512) {
   });
 }
 
-const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt });
+const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar || '', createdAt: u.createdAt });
 
 /* 站内代码作品的入口：/g/<gameId>，相对路径，渲染时按当前主机打开 */
 const INNER_URL_RE = /^\/g\/[a-f0-9]+$/;
@@ -855,6 +862,157 @@ function withInnerUrl(urls, gameId, code) {
   return list.slice(0, MAX_URLS);
 }
 
+
+/* ==================== 第三方登录（Gitee / GitHub / 微信） ==================== */
+const OAUTH = {
+  gitee: {
+    label: 'Gitee',
+    idEnv: 'GITEE_CLIENT_ID',
+    secretEnv: 'GITEE_CLIENT_SECRET',
+    authorize: 'https://gitee.com/oauth/authorize',
+    scope: 'user_info'
+  },
+  github: {
+    label: 'GitHub',
+    idEnv: 'GITHUB_CLIENT_ID',
+    secretEnv: 'GITHUB_CLIENT_SECRET',
+    authorize: 'https://github.com/login/oauth/authorize',
+    scope: 'read:user'
+  },
+  wechat: {
+    label: '微信',
+    idEnv: 'WECHAT_APP_ID',
+    secretEnv: 'WECHAT_APP_SECRET',
+    authorize: 'https://open.weixin.qq.com/connect/qrconnect',
+    scope: 'snsapi_login'
+  }
+};
+
+const OAUTH_STATE = new Map();   // state -> { provider, exp, linkUserId }
+
+function oauthCfg(provider) {
+  const meta = OAUTH[provider];
+  if (!meta) return null;
+  const saved = (db.settings && db.settings.oauth && db.settings.oauth[provider]) || {};
+  const clientId = process.env[meta.idEnv] || saved.clientId || '';
+  const clientSecret = process.env[meta.secretEnv] || saved.clientSecret || '';
+  return {
+    meta,
+    clientId,
+    clientSecret,
+    ready: !!(clientId && clientSecret),
+    fromEnv: !!(process.env[meta.idEnv] && process.env[meta.secretEnv])
+  };
+}
+
+function oauthBase(req) {
+  if (process.env.OAUTH_BASE) return String(process.env.OAUTH_BASE).replace(/\/$/, '');
+  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  return proto + '://' + (req.headers.host || 'localhost');
+}
+
+function cleanUsername(name, provider) {
+  let base = String(name || '').replace(/[^\w\u4e00-\u9fa5]/g, '').slice(0, 16);
+  if (base.length < 3) base = provider + '_' + crypto.randomBytes(3).toString('hex');
+  let candidate = base;
+  let i = 1;
+  while (db.users.some((u) => u.username.toLowerCase() === candidate.toLowerCase())) {
+    i += 1;
+    candidate = (base + i).slice(0, 20);
+  }
+  return candidate;
+}
+
+function findOauthUser(provider, uid) {
+  return db.users.find((u) => u.oauth && u.oauth[provider] && String(u.oauth[provider].id) === String(uid)) || null;
+}
+
+function bindOauth(user, provider, profile) {
+  user.oauth = user.oauth || {};
+  user.oauth[provider] = { id: String(profile.id), name: profile.name || '', at: now() };
+  if (!user.avatar && profile.avatar) user.avatar = profile.avatar;
+  saveDB();
+}
+
+async function oauthProfile(provider, code, redirectUri) {
+  const cfg = oauthCfg(provider);
+  const form = new URLSearchParams({
+    client_id: cfg.clientId,
+    client_secret: cfg.clientSecret,
+    code,
+    grant_type: 'authorization_code',
+    redirect_uri: redirectUri
+  });
+  if (provider === 'wechat') {
+    const tokenUrl = 'https://api.weixin.qq.com/sns/oauth2/access_token?appid=' + encodeURIComponent(cfg.clientId) +
+      '&secret=' + encodeURIComponent(cfg.clientSecret) + '&code=' + encodeURIComponent(code) + '&grant_type=authorization_code';
+    const tr = await fetch(tokenUrl, { signal: AbortSignal.timeout(9000) });
+    const tj = await tr.json();
+    if (!tj.access_token) throw new Error('微信授权失败：' + (tj.errmsg || tj.errcode || '未知错误'));
+    const ur = await fetch('https://api.weixin.qq.com/sns/userinfo?access_token=' + encodeURIComponent(tj.access_token) +
+      '&openid=' + encodeURIComponent(tj.openid) + '&lang=zh_CN', { signal: AbortSignal.timeout(9000) });
+    const uj = await ur.json();
+    if (!uj.openid) throw new Error('微信读取用户信息失败：' + (uj.errmsg || '未知错误'));
+    return { id: uj.unionid || uj.openid, name: uj.nickname || '微信用户', avatar: uj.headimgurl || '' };
+  }
+
+  const tokenRes = await fetch(provider === 'gitee' ? 'https://gitee.com/oauth/token' : 'https://github.com/login/oauth/access_token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: form,
+    signal: AbortSignal.timeout(9000)
+  });
+  const tokenJson = await tokenRes.json();
+  const accessToken = tokenJson.access_token;
+  if (!accessToken) throw new Error((tokenJson.error_description || tokenJson.error || '换取 access_token 失败'));
+
+  if (provider === 'gitee') {
+    const r = await fetch('https://gitee.com/api/v5/user?access_token=' + encodeURIComponent(accessToken), { signal: AbortSignal.timeout(9000) });
+    const u = await r.json();
+    if (!u.id) throw new Error('读取 Gitee 用户信息失败');
+    return { id: u.id, name: u.name || u.login, avatar: u.avatar_url || '' };
+  }
+  const r = await fetch('https://api.github.com/user', {
+    headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/vnd.github+json', 'User-Agent': 'GameHub' },
+    signal: AbortSignal.timeout(9000)
+  });
+  const u = await r.json();
+  if (!u.id) throw new Error('读取 GitHub 用户信息失败');
+  return { id: u.id, name: u.name || u.login, avatar: u.avatar_url || '' };
+}
+
+function accountLinks(user) {
+  const list = {};
+  ['gitee', 'github', 'wechat'].forEach((p) => {
+    const cfg = oauthCfg(p);
+    const bound = user && user.oauth && user.oauth[p];
+    list[p] = {
+      label: cfg.meta.label,
+      ready: cfg.ready,
+      bound: !!bound,
+      name: bound ? bound.name : '',
+      disabled: !cfg.ready
+    };
+  });
+  return { phone: (user && user.phone) || '', providers: list };
+}
+
+/* ==================== 手机号登录 ==================== */
+const PHONE_CODES = new Map();  // phone -> { code, exp, username, tries }
+const PHONE_RE = /^1[3-9]\d{9}$/;
+
+function phoneLookup(phone) {
+  return db.users.find((u) => u.phone === phone) || null;
+}
+
+function normalizePhone(v) {
+  return String(v || '').replace(/[^\d]/g, '');
+}
+
+function validUsername(name) {
+  return /^[a-zA-Z0-9_\u4e00-\u9fa5]{3,20}$/.test(String(name || ''));
+}
+
 /* ==================== 业务接口 ==================== */
 async function handleApi(req, res, pathname) {
   const method = req.method.toUpperCase();
@@ -889,6 +1047,286 @@ async function handleApi(req, res, pathname) {
   }
 
   /* 登录 */
+  /* ---- 第三方登录 ---- */
+  if (pathname === '/api/oauth/providers' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    const out = {};
+    Object.keys(OAUTH).forEach((p) => {
+      const cfg = oauthCfg(p);
+      const bound = viewer && viewer.oauth && viewer.oauth[p];
+      out[p] = { label: cfg.meta.label, ready: cfg.ready, bound: !!bound, name: bound ? bound.name : '' };
+    });
+    return sendJSON(res, 200, { ok: true, providers: out, hasPhone: !!(viewer && viewer.phone) });
+  }
+
+  const oauthStart = pathname.match(/^\/api\/oauth\/(gitee|github|wechat)\/start$/);
+  if (oauthStart && method === 'GET') {
+    const provider = oauthStart[1];
+    const cfg = oauthCfg(provider);
+    if (!cfg.ready) {
+      return sendJSON(res, 400, {
+        ok: false,
+        message: `还没有配置 ${cfg.meta.label} 的 Client ID / Secret`,
+        need: [cfg.meta.idEnv, cfg.meta.secretEnv]
+      });
+    }
+    const viewer = getSessionUser(req);
+    const state = crypto.randomBytes(16).toString('hex');
+    OAUTH_STATE.set(state, { provider, exp: now() + 600e3, linkUserId: viewer ? viewer.id : '' });
+    const redirectUri = oauthBase(req) + '/api/oauth/' + provider + '/callback';
+    let url;
+    if (provider === 'wechat') {
+      url = cfg.meta.authorize + '?appid=' + encodeURIComponent(cfg.clientId) +
+        '&redirect_uri=' + encodeURIComponent(redirectUri) +
+        '&response_type=code&scope=' + cfg.meta.scope +
+        '&state=' + state + '#wechat_redirect';
+    } else {
+      url = cfg.meta.authorize + '?client_id=' + encodeURIComponent(cfg.clientId) +
+        '&redirect_uri=' + encodeURIComponent(redirectUri) +
+        '&response_type=code&scope=' + encodeURIComponent(cfg.meta.scope) +
+        '&state=' + state;
+    }
+    res.writeHead(302, { Location: url, 'Set-Cookie': `oh_state=${state}; HttpOnly; Path=/; SameSite=Lax; Max-Age=600` });
+    return res.end();
+  }
+
+  const oauthCb = pathname.match(/^\/api\/oauth\/(gitee|github|wechat)\/callback$/);
+  if (oauthCb && method === 'GET') {
+    const provider = oauthCb[1];
+    const cfg = oauthCfg(provider);
+    const fail = (msg) => {
+      res.writeHead(302, { Location: '/index.html#oauth_error=' + encodeURIComponent(msg) });
+      res.end();
+    };
+    if (!cfg.ready) return fail(cfg.meta.label + ' 还没配置 Client ID / Secret');
+    const state = String(qp.get('state') || '');
+    const rec = OAUTH_STATE.get(state);
+    if (!rec || rec.provider !== provider || rec.exp < now()) return fail('授权状态已过期，请重新点一次');
+    OAUTH_STATE.delete(state);
+    if (qp.get('error')) return fail('你取消了 ' + cfg.meta.label + ' 授权');
+    const code = String(qp.get('code') || '');
+    if (!code) return fail('授权没有返回 code');
+    let profile;
+    try {
+      profile = await oauthProfile(provider, code, oauthBase(req) + '/api/oauth/' + provider + '/callback');
+    } catch (err) {
+      console.error('[oauth]', provider, err.message);
+      return fail(err.message || '授权失败');
+    }
+    const owned = findOauthUser(provider, profile.id);
+    let target = null;
+    if (rec.linkUserId) {
+      target = db.users.find((u) => u.id === rec.linkUserId) || null;
+      if (!target) return fail('登录状态已失效，请重新登录后再绑定');
+      if (owned && owned.id !== target.id) return fail('这个' + cfg.meta.label + '账号已经绑定到别人了');
+    } else if (owned) {
+      target = owned;
+    }
+    if (!target) {
+      const fresh = normalizeUser({
+        id: uid(),
+        username: cleanUsername(profile.name, provider),
+        oauth: {},
+        avatar: profile.avatar || '',
+        createdAt: nowISO(),
+        hasPassword: false
+      });
+      const { salt, hash } = hashPassword(crypto.randomBytes(12).toString('hex'));
+      fresh.salt = salt;
+      fresh.hash = hash;
+      db.users.push(fresh);
+      target = fresh;
+    }
+    bindOauth(target, provider, profile);
+    target.lastLoginAt = now();
+    saveDB();
+    res.writeHead(302, {
+      Location: '/index.html#/home',
+      'Set-Cookie': sessionCookie(req, createSessionToken(target.id), SESSION_TTL / 1000)
+    });
+    return res.end();
+  }
+
+  /* ---- 账号绑定信息 ---- */
+  if (pathname === '/api/account/links' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    return sendJSON(res, 200, Object.assign({ ok: true }, accountLinks(viewer)));
+  }
+
+  if (pathname === '/api/account/phone/code' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('phcode:' + viewer.id, 6, 600e3)) return sendJSON(res, 429, { ok: false, message: '获取太频繁，等几分钟' });
+    const body = await readBody(req);
+    const phone = normalizePhone(body.phone);
+    if (!PHONE_RE.test(phone)) return sendJSON(res, 400, { ok: false, message: '手机号格式不对' });
+    const occupied = phoneLookup(phone);
+    if (occupied && occupied.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个手机号已经绑了别的账号' });
+    const code = String(crypto.randomInt(100000, 1000000));
+    PHONE_CODES.set(phone, { code, exp: now() + 300e3, username: viewer.username, tries: 0, bindUserId: viewer.id });
+    const masked = phone.slice(0, 3) + '****' + phone.slice(-4);
+    if (process.env.SMS_WEBHOOK) {
+      try {
+        await fetch(process.env.SMS_WEBHOOK, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone, code, sign: process.env.SMS_SIGN || 'GameHub' }),
+          signal: AbortSignal.timeout(6000)
+        });
+        return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发送到 ' + masked });
+      } catch (err) {
+        console.error('[sms]', err.message);
+      }
+    }
+    return sendJSON(res, 200, { ok: true, sent: false, dev: true, code, message: '暂未接短信通道，验证码直接给你：' + code });
+  }
+
+  if (pathname === '/api/account/phone/bind' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!hit('phbind:' + viewer.id, 20, 600e3)) return sendJSON(res, 429, { ok: false, message: '试太多次了' });
+    const body = await readBody(req);
+    const phone = normalizePhone(body.phone);
+    const code = String(body.code || '').trim();
+    const rec = PHONE_CODES.get(phone);
+    if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码已过期，重新获取' });
+    if (rec.bindUserId !== viewer.id) return sendJSON(res, 400, { ok: false, message: '这个验证码不匹配当前账号' });
+    if (rec.tries >= 5) {
+      PHONE_CODES.delete(phone);
+      return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取' });
+    }
+    if (rec.code !== code) {
+      rec.tries += 1;
+      return sendJSON(res, 400, { ok: false, message: '验证码不对' });
+    }
+    const occupied = phoneLookup(phone);
+    if (occupied && occupied.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个手机号已经绑了别的账号' });
+    PHONE_CODES.delete(phone);
+    viewer.phone = phone;
+    saveDB();
+    return sendJSON(res, 200, { ok: true, phone });
+  }
+
+  if (pathname === '/api/account/unlink' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const body = await readBody(req);
+    const type = String(body.type || '');
+    if (type === 'phone') {
+      if (!viewer.phone) return sendJSON(res, 400, { ok: false, message: '还没绑定手机号' });
+      if (!viewer.hasPassword && !Object.keys(viewer.oauth || {}).length && !viewer.salt) {
+        return sendJSON(res, 409, { ok: false, message: '这是你唯一的登录方式，不能解绑' });
+      }
+      viewer.phone = '';
+      saveDB();
+      return sendJSON(res, 200, { ok: true });
+    }
+    if (!OAUTH[type]) return sendJSON(res, 400, { ok: false, message: '不支持的类型' });
+    if (!viewer.oauth || !viewer.oauth[type]) return sendJSON(res, 400, { ok: false, message: '还没绑定' });
+    delete viewer.oauth[type];
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  /* ---- 管理员保存第三方配置 ---- */
+  if (pathname === '/api/admin/oauth' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    const provider = String(body.provider || '');
+    if (!OAUTH[provider]) return sendJSON(res, 400, { ok: false, message: '不支持的平台' });
+    db.settings = db.settings || {};
+    db.settings.oauth = db.settings.oauth || {};
+    const prev = db.settings.oauth[provider] || {};
+    const clientId = String(body.clientId || '').trim();
+    const clientSecret = String(body.clientSecret || '').trim();
+    db.settings.oauth[provider] = {
+      clientId: clientId || prev.clientId || '',
+      clientSecret: clientSecret || prev.clientSecret || ''
+    };
+    saveDB();
+    return sendJSON(res, 200, { ok: true, ready: !!(db.settings.oauth[provider].clientId && db.settings.oauth[provider].clientSecret) });
+  }
+
+  /* ---- 手机号验证码 ---- */
+  if (pathname === '/api/phone/code' && method === 'POST') {
+    if (!hit('phone:' + clientIP(req), 6, 600e3)) return sendJSON(res, 429, { ok: false, message: '获取太频繁，等几分钟再试' });
+    const body = await readBody(req);
+    const phone = normalizePhone(body.phone);
+    const username = String(body.username || '').trim();
+    if (!PHONE_RE.test(phone)) return sendJSON(res, 400, { ok: false, message: '手机号格式不对（11 位大陆号码）' });
+    const bound = phoneLookup(phone);
+    if (!bound) {
+      if (!validUsername(username)) return sendJSON(res, 400, { ok: false, message: '手机号第一次登录，先填一个 3-20 位的用户名' });
+      if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+        return sendJSON(res, 409, { ok: false, message: '这个用户名已被占用，换一个' });
+      }
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    PHONE_CODES.set(phone, { code, exp: now() + 300e3, username, tries: 0 });
+    const masked = phone.slice(0, 3) + '****' + phone.slice(-4);
+    if (process.env.SMS_WEBHOOK) {
+      try {
+        await fetch(process.env.SMS_WEBHOOK, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone, code, sign: process.env.SMS_SIGN || 'GameHub' }),
+          signal: AbortSignal.timeout(6000)
+        });
+        return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发送到 ' + masked });
+      } catch (err) {
+        console.error('[sms]', err.message);
+      }
+    }
+    return sendJSON(res, 200, {
+      ok: true, sent: false, dev: true, code,
+      message: '暂未接短信通道，验证码直接给你：' + code + '（5 分钟内有效）'
+    });
+  }
+
+  if (pathname === '/api/phone/login' && method === 'POST') {
+    if (!hit('phonelogin:' + clientIP(req), 20, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试太频繁，歇一会' });
+    const body = await readBody(req);
+    const phone = normalizePhone(body.phone);
+    const code = String(body.code || '').trim();
+    const rec = PHONE_CODES.get(phone);
+    if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码已过期，重新获取' });
+    if (rec.bindUserId) return sendJSON(res, 400, { ok: false, message: '这个验证码是给绑定用的，请回到账号设置里完成绑定' });
+    if (rec.tries >= 5) {
+      PHONE_CODES.delete(phone);
+      return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取验证码' });
+    }
+    if (rec.code !== code) {
+      rec.tries += 1;
+      return sendJSON(res, 400, { ok: false, message: '验证码不对' });
+    }
+    PHONE_CODES.delete(phone);
+    let user = phoneLookup(phone);
+    if (!user) {
+      if (!validUsername(rec.username)) return sendJSON(res, 400, { ok: false, message: '用户名不合规，重新获取验证码' });
+      if (db.users.some((u) => u.username.toLowerCase() === rec.username.toLowerCase())) {
+        return sendJSON(res, 409, { ok: false, message: '这个用户名刚被人注册了，换一个重新获取' });
+      }
+      user = normalizeUser({
+        id: uid(),
+        username: rec.username,
+        phone,
+        createdAt: nowISO(),
+        hasPassword: false
+      });
+      const { salt, hash } = hashPassword(crypto.randomBytes(12).toString('hex'));
+      user.salt = salt;
+      user.hash = hash;
+      db.users.push(user);
+    }
+    user.lastLoginAt = now();
+    saveDB();
+    return sendJSON(res, 200, { ok: true, user: publicUser(user), created: user.createdAt }, {
+      'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
+    });
+  }
+
   if (pathname === '/api/login' && method === 'POST') {
     if (!hit('login:' + clientIP(req), 12, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试过于频繁，请 10 分钟后再试' });
     const body = await readBody(req);
@@ -913,11 +1351,13 @@ async function handleApi(req, res, pathname) {
     touchPresence(user);
     saveDB();
     const unread = (user.notifications || []).filter((n) => !n.read).length;
+    const links = accountLinks(user);
     return sendJSON(res, 200, {
       ok: true,
-      user: Object.assign(publicUser(user), { role: user.role }),
+      user: Object.assign(publicUser(user), { role: user.role, phone: user.phone || '' }),
       gameCount: db.games.filter((g) => g.ownerId === user.id).length,
-      unread
+      unread,
+      links
     });
   }
 

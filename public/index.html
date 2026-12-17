@@ -28,6 +28,49 @@
   .mono{font-variant-numeric:tabular-nums}
 
   /* 登录 */
+  .auth-split{display:flex;align-items:center;gap:10px;margin:18px 0 12px;color:#6f7c9c;font-size:11.5px}
+  .auth-split::before,.auth-split::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.1)}
+  .oauth-row{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+  .oauth-btn{display:flex;align-items:center;justify-content:center;gap:7px;padding:11px 6px;border-radius:11px;
+    cursor:pointer;font-size:12.5px;color:#cdd6ea;border:1px solid rgba(255,255,255,.12);
+    background:rgba(255,255,255,.03);transition:.16s}
+  .oauth-btn b{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:11px;
+    background:rgba(124,92,255,.25);color:#d8d1ff}
+  .oauth-btn:hover{border-color:rgba(124,92,255,.45);color:#fff;transform:translateY(-1px)}
+  .oauth-btn.wx b{background:rgba(7,193,96,.25);color:#8ff0c2}
+  .oauth-btn.off{opacity:.45;cursor:not-allowed}
+  .oauth-btn small{font-size:9.5px;color:#8b98b7}
+  .phone-toggle{margin-top:10px;width:100%;padding:10px;border-radius:11px;cursor:pointer;font-size:12.5px;
+    color:#b6c1da;border:1px dashed rgba(255,255,255,.16);background:transparent;transition:.16s}
+  .phone-toggle:hover{color:#d8d1ff;border-color:rgba(124,92,255,.45)}
+  .phone-box{margin-top:12px;padding:14px;border-radius:13px;border:1px solid var(--line);background:rgba(0,0,0,.22)}
+  .phone-box .field{margin-bottom:10px}
+  .phone-line{display:flex;gap:8px}
+  .phone-line input{flex:1;min-width:0}
+  .phone-line .btn{flex:0 0 auto;padding:0 14px;font-size:12.5px;white-space:nowrap}
+  .bp-box{width:min(420px,92vw);padding:22px;border-radius:18px;border:1px solid var(--line);
+    background:#12141d;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .bp-box h3{margin:0 0 16px;font-size:17px}
+  .bp-acts{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+  .bp-box .hint{min-height:18px;color:#9aa6c4;font-size:12px;line-height:1.7;margin:6px 0 0}
+  .acct-card{margin:0 0 18px;padding:18px;border-radius:18px;border:1px solid var(--line);
+    background:linear-gradient(160deg,rgba(124,92,255,.08),rgba(255,255,255,.02))}
+  .acct-card h3{margin:0 0 4px;font-size:16px}
+  .acct-card .sub{margin:0 0 14px;color:var(--muted);font-size:12px}
+  .acct-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13px}
+  .acct-row:first-of-type{border-top:0}
+  .acct-row b{flex:1;font-weight:500;color:#dfe6f6}
+  .acct-row span.state{font-size:11.5px;color:#8b98b7;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acct-row button{padding:6px 12px;border-radius:9px;cursor:pointer;font-size:12px;
+    border:1px solid rgba(124,92,255,.4);background:rgba(124,92,255,.14);color:#d8d1ff}
+  .acct-row button.ghost{border-color:rgba(255,255,255,.14);background:transparent;color:#9aa6c4}
+  .acct-row button:disabled{opacity:.45;cursor:not-allowed}
+  .acct-cfg{margin-top:12px;padding-top:12px;border-top:1px dashed rgba(255,255,255,.12)}
+  .acct-cfg .cfg-row{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+  .acct-cfg .cfg-row input{flex:1;min-width:150px}
+  .acct-cfg .cfg-row button{flex:0 0 auto}
+  .acct-cfg .cfg-tip{font-size:11.5px;color:#7c89a8;line-height:1.8;margin:0}
+  @media (max-width:760px){.oauth-row{grid-template-columns:1fr 1fr 1fr;gap:6px}.oauth-btn{font-size:11.5px;padding:10px 3px}}
   #authView{position:relative;z-index:1;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:40px 20px}
   .auth-shell{
     width:min(940px,100%);display:grid;grid-template-columns:1fr 1fr;overflow:hidden;border-radius:26px;
@@ -401,6 +444,33 @@
         <button class="btn btn-primary" id="authSubmit" type="submit" style="width:100%;padding:13px">进入 GameHub</button>
       </form>
       <div class="switch-tip"><span id="switchText">还没有账号？</span><button id="switchBtn" type="button">立即注册</button></div>
+
+      <div class="auth-split"><span>或用其他方式</span></div>
+      <div class="oauth-row">
+        <button class="oauth-btn" data-oauth="gitee" type="button"><b>G</b><span>Gitee</span></button>
+        <button class="oauth-btn" data-oauth="github" type="button"><b>◉</b><span>GitHub</span></button>
+        <button class="oauth-btn wx" data-oauth="wechat" type="button"><b>微</b><span>微信</span></button>
+      </div>
+      <button class="phone-toggle" id="phoneToggle" type="button">📱 手机号登录 / 注册</button>
+      <div class="phone-box hidden" id="phoneBox">
+        <div class="field">
+          <label for="pUsername">用户名</label>
+          <input id="pUsername" type="text" maxlength="20" placeholder="手机号第一次登录时用，3-20 位" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="pPhone">手机号</label>
+          <div class="phone-line">
+            <input id="pPhone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" autocomplete="tel" />
+            <button class="btn btn-ghost" id="pSend" type="button">获取验证码</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pCode">验证码</label>
+          <input id="pCode" type="tel" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code" />
+        </div>
+        <button class="btn btn-primary" id="pLogin" type="button" style="width:100%;padding:12px">登录 / 注册</button>
+        <p class="hint" id="pTip">手机号第一次登录会用上面的用户名自动建号，之后只填手机号 + 验证码。</p>
+      </div>
     </div>
   </div>
 </div>
@@ -779,6 +849,113 @@
     }
   }
 
+  /* ---------- 第三方登录 / 手机号 ---------- */
+  const OAUTH_LABEL = { gitee: 'Gitee', github: 'GitHub', wechat: '微信' };
+
+  function showAuthError(msg) {
+    const box = $('authError');
+    box.textContent = msg;
+    box.classList.add('show');
+  }
+
+  async function refreshOauthButtons() {
+    let providers = {};
+    try {
+      const d = await fetch('/api/oauth/providers', { credentials: 'same-origin', cache: 'no-store' });
+      providers = (await d.json()).providers || {};
+    } catch (e) {}
+    state.providers = providers;
+    document.querySelectorAll('[data-oauth]').forEach((btn) => {
+      const info = providers[btn.dataset.oauth];
+      const ready = !!(info && info.ready);
+      btn.classList.toggle('off', !ready);
+      btn.title = ready
+        ? (info && info.bound ? '已绑定：' + info.name : '点击授权登录 / 绑定')
+        : '管理员还没配置这个平台的 Client ID / Secret';
+    });
+  }
+
+  document.querySelectorAll('[data-oauth]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.oauth;
+      const info = (state.providers || {})[p];
+      if (!info || !info.ready) {
+        showAuthError(OAUTH_LABEL[p] + ' 登录还没开通：需要管理员在「我的 → 账号与安全」里填 ' +
+          (p === 'wechat' ? 'AppID / AppSecret' : 'Client ID / Secret') + '，并把这个回调地址加到平台后台：' +
+          location.origin + '/api/oauth/' + p + '/callback');
+        return;
+      }
+      location.href = '/api/oauth/' + p + '/start';
+    });
+  });
+
+  $('phoneToggle').addEventListener('click', () => {
+    $('phoneBox').classList.toggle('hidden');
+  });
+
+  $('pSend').addEventListener('click', async () => {
+    const btn = $('pSend');
+    const username = $('pUsername').value.trim();
+    const phone = $('pPhone').value.replace(/\D/g, '');
+    if (!/^1[3-9]\d{9}$/.test(phone)) return showAuthError('手机号要填 11 位大陆号码');
+    btn.disabled = true;
+    btn.textContent = '发送中…';
+    try {
+      const r = await fetch('/api/phone/code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username, phone })
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.message || '获取失败');
+      $('authError').classList.remove('show');
+      $('pTip').textContent = d.message;
+      if (d.dev && d.code) {
+        $('pCode').value = d.code;
+        $('pTip').textContent = d.message + '（已自动填好，直接点登录）';
+      }
+      let left = 60;
+      const timer = setInterval(() => {
+        left -= 1;
+        btn.textContent = left > 0 ? left + 's 后重发' : '获取验证码';
+        if (left <= 0) { clearInterval(timer); btn.disabled = false; }
+      }, 1000);
+    } catch (err) {
+      showAuthError(err.message);
+      btn.disabled = false;
+      btn.textContent = '获取验证码';
+    }
+  });
+
+  $('pLogin').addEventListener('click', async () => {
+    const phone = $('pPhone').value.replace(/\D/g, '');
+    const code = $('pCode').value.replace(/\D/g, '');
+    if (!/^1[3-9]\d{9}$/.test(phone)) return showAuthError('手机号要填 11 位大陆号码');
+    if (code.length !== 6) return showAuthError('验证码是 6 位数字');
+    const btn = $('pLogin');
+    btn.disabled = true;
+    btn.textContent = '登录中…';
+    try {
+      const r = await fetch('/api/phone/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ phone, code })
+      });
+      const d = await r.json();
+      if (!d.ok) throw new Error(d.message || '登录失败');
+      state.user = d.user;
+      $('authError').classList.remove('show');
+      await enterApp();
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '登录 / 注册';
+    }
+  });
+
   $('logoutBtn').addEventListener('click', async () => {
     try { await api('/api/logout', { method: 'POST' }); } catch (e) {}
     stopPresence();
@@ -1070,6 +1247,164 @@
   }
 
   /* ---------- 我的 ---------- */
+  function maskPhone(p) {
+    return p ? p.slice(0, 3) + '****' + p.slice(-4) : '';
+  }
+
+  function accountCardHTML(me) {
+    const links = me.links || { phone: '', providers: {} };
+    const me2 = me.user || {};
+    const row = (label, state, actionHTML) =>
+      '<div class="acct-row"><b>' + label + '</b><span class="state">' + state + '</span>' + actionHTML + '</div>';
+
+    const phoneRow = links.phone
+      ? row('手机号', maskPhone(links.phone), '<button class="ghost" data-unbind="phone" type="button">解绑</button>')
+      : row('手机号', '未绑定', '<button data-bind-phone type="button">绑定手机号</button>');
+
+    const pRows = ['gitee', 'github', 'wechat'].map((key) => {
+      const info = (links.providers || {})[key] || { label: key, ready: false, bound: false };
+      if (!info.ready) {
+        return row(info.label, '站长还没开通', '<button class="ghost" disabled type="button">未开通</button>');
+      }
+      if (info.bound) {
+        return row(info.label, '已绑定 · ' + esc(info.name || ''), '<button class="ghost" data-unbind="' + key + '" type="button">解绑</button>');
+      }
+      return row(info.label, '未绑定', '<button data-bind-oauth="' + key + '" type="button">去绑定</button>');
+    }).join('');
+
+    const adminCfg = me2.role === 'admin'
+      ? '<div class="acct-cfg" id="acctCfg">' +
+          '<p class="cfg-tip">站长配置：填 <b>Client ID / Secret</b>（Gitee、GitHub）或 <b>AppID / AppSecret</b>（微信）。' +
+          '平台后台的回调地址统一填：<br><b>' + location.origin + '/api/oauth/gitee/callback</b> · ' +
+          location.origin + '/api/oauth/github/callback · ' + location.origin + '/api/oauth/wechat/callback</p>' +
+          ['gitee', 'github', 'wechat'].map((key) => {
+            const info = (links.providers || {})[key] || {};
+            const idWord = key === 'wechat' ? 'AppID' : 'Client ID';
+            const secWord = key === 'wechat' ? 'AppSecret' : 'Secret';
+            return '<div class="cfg-row" data-cfg="' + key + '">' +
+              '<input type="text" data-role="id" placeholder="' + (info.label || key) + ' ' + idWord + '" />' +
+              '<input type="password" data-role="secret" placeholder="' + secWord + '（留空表示不修改）" />' +
+              '<button class="mini" data-save type="button">保存</button></div>';
+          }).join('') +
+        '</div>'
+      : '';
+
+    return '<div class="acct-card">' +
+      '<h3>账号与安全</h3>' +
+      '<p class="sub">绑定第三方账号和手机号后，下次可以直接用它们登录。</p>' +
+      phoneRow + pRows + adminCfg +
+      '</div>';
+  }
+
+  function bindAccountCard(me) {
+    const card = page.querySelector('.acct-card');
+    if (!card) return;
+
+    card.querySelectorAll('[data-unbind]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const type = btn.dataset.unbind;
+        if (!confirm(type === 'phone' ? '解绑手机号？之后不能再用它登录。' : '解绑这个账号？之后不能再用它登录。')) return;
+        btn.disabled = true;
+        try {
+          await api('/api/account/unlink', { method: 'POST', body: { type } });
+          toast('已解绑', 'ok');
+          renderMe('games');
+        } catch (err) {
+          toast(err.message, 'err');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    const bindOauthBtns = card.querySelectorAll('[data-bind-oauth]');
+    bindOauthBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.dataset.bindOauth;
+        const info = ((me.links || {}).providers || {})[p];
+        if (!info || !info.ready) return toast('这个平台还没配置', 'err');
+        location.href = '/api/oauth/' + p + '/start';
+      });
+    });
+
+    const bindPhoneBtn = card.querySelector('[data-bind-phone]');
+    if (bindPhoneBtn) {
+      bindPhoneBtn.addEventListener('click', () => openBindPhone());
+    }
+
+    card.querySelectorAll('[data-cfg]').forEach((rowEl) => {
+      const provider = rowEl.dataset.cfg;
+      rowEl.querySelector('[data-save]').addEventListener('click', async () => {
+        const btn = rowEl.querySelector('[data-save]');
+        btn.disabled = true;
+        try {
+          const d = await api('/api/admin/oauth', {
+            method: 'POST',
+            body: {
+              provider,
+              clientId: rowEl.querySelector('[data-role="id"]').value.trim(),
+              clientSecret: rowEl.querySelector('[data-role="secret"]').value.trim()
+            }
+          });
+          toast(d.ready ? '已保存，这个平台可以用了' : '已保存，但还缺一项，先补齐才能用', d.ready ? 'ok' : 'err');
+          renderMe('games');
+        } catch (err) {
+          toast(err.message, 'err');
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  function openBindPhone() {
+    let mask = document.getElementById('bpMask');
+    if (!mask) {
+      mask = document.createElement('div');
+      mask.id = 'bpMask';
+      mask.className = 'pv-mask on';
+      mask.innerHTML =
+        '<div class="bp-box">' +
+          '<h3>绑定手机号</h3>' +
+          '<div class="field"><label>手机号</label><div class="phone-line">' +
+            '<input id="bpPhone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" />' +
+            '<button class="btn btn-ghost" id="bpSend" type="button">获取验证码</button></div></div>' +
+          '<div class="field"><label>验证码</label><input id="bpCode" type="tel" inputmode="numeric" maxlength="6" placeholder="6 位数字" /></div>' +
+          '<p class="hint" id="bpTip"></p>' +
+          '<div class="bp-acts"><button class="btn btn-ghost" id="bpCancel" type="button">取消</button>' +
+          '<button class="btn btn-primary" id="bpOk" type="button">确认绑定</button></div>' +
+        '</div>';
+      document.body.appendChild(mask);
+      mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'bpCancel') mask.remove(); });
+      $('bpSend').addEventListener('click', async () => {
+        const phone = $('bpPhone').value.replace(/\D/g, '');
+        if (!/^1[3-9]\d{9}$/.test(phone)) return ($('bpTip').textContent = '手机号要 11 位');
+        $('bpSend').disabled = true;
+        try {
+          const d = await api('/api/account/phone/code', { method: 'POST', body: { phone } });
+          $('bpTip').textContent = d.message;
+          if (d.dev && d.code) $('bpCode').value = d.code;
+        } catch (err) {
+          $('bpTip').textContent = err.message;
+        } finally {
+          setTimeout(() => { $('bpSend').disabled = false; }, 4000);
+        }
+      });
+      $('bpOk').addEventListener('click', async () => {
+        const phone = $('bpPhone').value.replace(/\D/g, '');
+        const code = $('bpCode').value.replace(/\D/g, '');
+        if (!/^1[3-9]\d{9}$/.test(phone) || code.length !== 6) return ($('bpTip').textContent = '手机号或验证码不完整');
+        try {
+          await api('/api/account/phone/bind', { method: 'POST', body: { phone, code } });
+          toast('手机号已绑定', 'ok');
+          mask.remove();
+          renderMe('games');
+        } catch (err) {
+          $('bpTip').textContent = err.message;
+        }
+      });
+    }
+    mask.classList.add('on');
+  }
+
   async function renderMe(tab) {
     page.innerHTML = '<div class="empty"><div class="icon">⏳</div><p>正在加载…</p></div>';
     try {
@@ -1087,6 +1422,7 @@
             '<div class="stat" id="statFan"><b>—</b><span>关注者</span></div>' +
           '</div>' +
         '</div>' +
+        accountCardHTML(me) +
         '<div class="redeem">' +
           '<div class="redeem-head"><h3>兑换码</h3><span id="codeNext">加载中…</span></div>' +
           '<div id="codeList"></div>' +
@@ -1107,6 +1443,7 @@
       page.innerHTML = base;
 
       bindRedeem();
+      bindAccountCard(me);
       const box = $('meBox');
       if (tab === 'favs') {
         const data = await api('/api/games?favorites=1&pageSize=48');
@@ -1948,14 +2285,24 @@
     else route();
   }
 
+  function consumeOauthError() {
+    const m = (location.hash || '').match(/oauth_error=([^&]+)/);
+    if (!m) return '';
+    try { history.replaceState(null, '', '/index.html#/home'); } catch (e) {}
+    return decodeURIComponent(m[1]);
+  }
+
   (async function boot() {
+    const oauthErr = consumeOauthError();
+    refreshOauthButtons();
     try {
       const me = await api('/api/me');
       state.user = me.user;
       state.unread = me.unread || 0;
       await enterApp();
+      if (oauthErr) toast(oauthErr, 'err');
     } catch (err) {
-      backToLogin('');
+      backToLogin(oauthErr || '');
     }
   })();
 })();
