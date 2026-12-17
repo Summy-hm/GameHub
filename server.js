@@ -986,15 +986,103 @@ function accountLinks(user) {
   ['gitee', 'github', 'wechat'].forEach((p) => {
     const cfg = oauthCfg(p);
     const bound = user && user.oauth && user.oauth[p];
+    const tokenMode = p !== 'wechat';
     list[p] = {
       label: cfg.meta.label,
-      ready: cfg.ready,
+      mode: tokenMode ? 'token' : 'redirect',
+      ready: tokenMode ? true : cfg.ready,
       bound: !!bound,
       name: bound ? bound.name : '',
-      disabled: !cfg.ready
+      disabled: tokenMode ? false : !cfg.ready
     };
   });
   return { phone: (user && user.phone) || '', providers: list };
+}
+
+/* 用访问令牌直接读用户（不走 OAuth 跳转） */
+function httpErr(code, message, extra) {
+  const err = new Error(message);
+  err.code = code;
+  if (extra) Object.assign(err, extra);
+  return err;
+}
+
+async function profileByToken(provider, token) {
+  const tk = String(token || '').trim();
+  if (!tk) throw httpErr('invalid_token', '先把令牌粘进来');
+  if (!/^[A-Za-z0-9_\-\.]{8,300}$/.test(tk)) throw httpErr('invalid_token', '令牌格式看起来不对');
+
+  if (provider === 'gitee') {
+    let r;
+    try {
+      r = await fetch('https://gitee.com/api/v5/user?access_token=' + encodeURIComponent(tk), {
+        headers: { Accept: 'application/json', 'User-Agent': 'GameHub' },
+        signal: AbortSignal.timeout(9000)
+      });
+    } catch (e) {
+      throw httpErr('network', '连不上 Gitee，稍后再试');
+    }
+    if (r.status === 401) throw httpErr('invalid_token', 'Gitee 令牌无效或已过期，重新生成一个');
+    if (r.status === 403) throw httpErr('no_scope', 'Gitee 令牌权限不足：生成时把 user_info 勾上');
+    const u = await r.json().catch(() => ({}));
+    if (!u || !u.id) {
+      const msg = String(u.message || u.error || '');
+      if (/403|scope|权限/i.test(msg)) throw httpErr('no_scope', 'Gitee 令牌权限不足：生成时把 user_info 勾上（原始信息：' + msg + '）');
+      throw httpErr('invalid_token', 'Gitee 没返回账号信息' + (msg ? '：' + msg : ''));
+    }
+    return { id: u.id, name: u.name || u.login || 'Gitee 用户', avatar: u.avatar_url || '' };
+  }
+
+  if (provider === 'github') {
+    let r;
+    try {
+      r = await fetch('https://api.github.com/user', {
+        headers: { Authorization: 'Bearer ' + tk, Accept: 'application/vnd.github+json', 'User-Agent': 'GameHub' },
+        signal: AbortSignal.timeout(9000)
+      });
+    } catch (e) {
+      throw httpErr('network', '连不上 GitHub，稍后再试');
+    }
+    const scopes = (r.headers.get('x-oauth-scopes') || '').trim();
+    if (r.status === 401) throw httpErr('invalid_token', 'GitHub 令牌无效、已被撤销或已过期');
+    if (r.status === 403) {
+      throw httpErr('no_scope', 'GitHub 令牌权限不足：经典令牌勾 read:user，细粒度令牌至少给 Metadata 读权限' +
+        (scopes ? '（当前权限：' + scopes + '）' : ''));
+    }
+    if (r.status >= 400) throw httpErr('invalid_token', 'GitHub 返回 HTTP ' + r.status);
+    if (scopes && !/(^|,)\s*(user|read:user|user:email)\s*(,|$)/i.test(scopes)) {
+      throw httpErr('no_scope', 'GitHub 令牌缺少 read:user 权限（当前权限：' + scopes + '）');
+    }
+    const u = await r.json().catch(() => ({}));
+    if (!u || !u.id) throw httpErr('invalid_token', 'GitHub 没返回账号信息');
+    return { id: u.id, name: u.name || u.login || 'GitHub 用户', avatar: u.avatar_url || '' };
+  }
+
+  throw httpErr('unsupported', '这个平台不支持令牌直读');
+}
+
+function findOrCreateOauthUser(provider, profile, viewer) {
+  const owned = findOauthUser(provider, profile.id);
+  if (viewer) {
+    if (owned && owned.id !== viewer.id) throw httpErr('taken', '这个' + OAUTH[provider].label + '账号已经绑到别的账号了');
+    bindOauth(viewer, provider, profile);
+    return { user: viewer, bound: true };
+  }
+  if (owned) return { user: owned, bound: false };
+  const fresh = normalizeUser({
+    id: uid(),
+    username: cleanUsername(profile.name, provider),
+    oauth: {},
+    avatar: profile.avatar || '',
+    createdAt: nowISO(),
+    hasPassword: false
+  });
+  const { salt, hash } = hashPassword(crypto.randomBytes(12).toString('hex'));
+  fresh.salt = salt;
+  fresh.hash = hash;
+  db.users.push(fresh);
+  bindOauth(fresh, provider, profile);
+  return { user: fresh, bound: false, created: true };
 }
 
 /* ==================== 手机号登录 ==================== */
@@ -1050,13 +1138,8 @@ async function handleApi(req, res, pathname) {
   /* ---- 第三方登录 ---- */
   if (pathname === '/api/oauth/providers' && method === 'GET') {
     const viewer = getSessionUser(req);
-    const out = {};
-    Object.keys(OAUTH).forEach((p) => {
-      const cfg = oauthCfg(p);
-      const bound = viewer && viewer.oauth && viewer.oauth[p];
-      out[p] = { label: cfg.meta.label, ready: cfg.ready, bound: !!bound, name: bound ? bound.name : '' };
-    });
-    return sendJSON(res, 200, { ok: true, providers: out, hasPhone: !!(viewer && viewer.phone) });
+    const links = accountLinks(viewer);
+    return sendJSON(res, 200, { ok: true, providers: links.providers, hasPhone: !!(viewer && viewer.phone) });
   }
 
   const oauthStart = pathname.match(/^\/api\/oauth\/(gitee|github|wechat)\/start$/);
@@ -1145,6 +1228,44 @@ async function handleApi(req, res, pathname) {
       'Set-Cookie': sessionCookie(req, createSessionToken(target.id), SESSION_TTL / 1000)
     });
     return res.end();
+  }
+
+  /* ---- 令牌直读登录（Gitee / GitHub） ---- */
+  if (pathname === '/api/auth/token' && method === 'POST') {
+    if (!hit('tokenlogin:' + clientIP(req), 15, 600e3)) {
+      return sendJSON(res, 429, { ok: false, code: 'rate', message: '试太多次了，等十分钟' });
+    }
+    const body = await readBody(req);
+    const provider = String(body.provider || '');
+    if (provider !== 'gitee' && provider !== 'github') {
+      return sendJSON(res, 400, { ok: false, code: 'unsupported', message: '这个平台不支持令牌登录' });
+    }
+    let profile;
+    try {
+      profile = await profileByToken(provider, body.token);
+    } catch (err) {
+      return sendJSON(res, err.code === 'no_scope' ? 403 : 400, {
+        ok: false,
+        code: err.code || 'error',
+        message: err.message || '读取账号失败'
+      });
+    }
+    let result;
+    try {
+      result = findOrCreateOauthUser(provider, profile, getSessionUser(req));
+    } catch (err) {
+      return sendJSON(res, 409, { ok: false, code: err.code || 'error', message: err.message });
+    }
+    const user = result.user;
+    user.lastLoginAt = now();
+    saveDB();
+    return sendJSON(res, 200, {
+      ok: true,
+      user: publicUser(user),
+      bound: !!result.bound,
+      created: !!result.created,
+      profile: { name: profile.name }
+    }, { 'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000) });
   }
 
   /* ---- 账号绑定信息 ---- */

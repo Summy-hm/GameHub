@@ -447,8 +447,8 @@
 
       <div class="auth-split"><span>或用其他方式</span></div>
       <div class="oauth-row">
-        <button class="oauth-btn" data-oauth="gitee" type="button"><b>G</b><span>Gitee</span></button>
-        <button class="oauth-btn" data-oauth="github" type="button"><b>◉</b><span>GitHub</span></button>
+        <button class="oauth-btn" data-oauth="gitee" type="button"><b>G</b><span>Gitee 令牌</span></button>
+        <button class="oauth-btn" data-oauth="github" type="button"><b>◉</b><span>GitHub 令牌</span></button>
         <button class="oauth-btn wx" data-oauth="wechat" type="button"><b>微</b><span>微信</span></button>
       </div>
       <button class="phone-toggle" id="phoneToggle" type="button">📱 手机号登录 / 注册</button>
@@ -878,16 +878,93 @@
   document.querySelectorAll('[data-oauth]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const p = btn.dataset.oauth;
-      const info = (state.providers || {})[p];
-      if (!info || !info.ready) {
-        showAuthError(OAUTH_LABEL[p] + ' 登录还没开通：需要管理员在「我的 → 账号与安全」里填 ' +
-          (p === 'wechat' ? 'AppID / AppSecret' : 'Client ID / Secret') + '，并把这个回调地址加到平台后台：' +
-          location.origin + '/api/oauth/' + p + '/callback');
+      if (p === 'wechat') {
+        const info = (state.providers || {})[p];
+        if (!info || !info.ready) {
+          showAuthError('微信登录需要开放平台「网站应用」权限（AppID / AppSecret），站长在「我的 → 账号与安全」里配好后即可直接跳转授权。');
+          return;
+        }
+        location.href = '/api/oauth/wechat/start';
         return;
       }
-      location.href = '/api/oauth/' + p + '/start';
+      openTokenLogin(p);
     });
   });
+
+  /* 令牌登录 / 绑定弹层 */
+  function openTokenLogin(provider, mode) {
+    const isBind = mode === 'bind';
+    const meta = {
+      gitee: {
+        label: 'Gitee',
+        url: 'https://gitee.com/profile/personal_access_tokens',
+        scope: '生成令牌时把 user_info 勾上（只读公开资料就够）',
+        ph: '粘贴 Gitee 私人令牌'
+      },
+      github: {
+        label: 'GitHub',
+        url: 'https://github.com/settings/tokens',
+        scope: '经典令牌勾 read:user；细粒度令牌至少给 Metadata 读权限',
+        ph: '粘贴 GitHub Personal Access Token'
+      }
+    }[provider];
+
+    let mask = document.getElementById('tkMask');
+    if (mask) mask.remove();
+    mask = document.createElement('div');
+    mask.id = 'tkMask';
+    mask.className = 'pv-mask on';
+    mask.innerHTML =
+      '<div class="bp-box">' +
+        '<h3>' + (isBind ? '绑定' : '用 ') + ' ' + meta.label + (isBind ? '' : ' 令牌登录') + '</h3>' +
+        '<p class="hint" style="margin:0 0 12px">不用跳转授权页：去 ' +
+          '<a href="' + meta.url + '" target="_blank" rel="noopener" style="color:#a898ff">' + meta.url.replace('https://', '') + '</a> ' +
+          '生成一个令牌，粘进来就行。' + meta.scope + '。令牌只用来读一次昵称和头像，不会存到服务器。</p>' +
+        '<div class="field"><label>访问令牌</label>' +
+          '<input id="tkInput" type="password" autocomplete="off" spellcheck="false" placeholder="' + meta.ph + '" /></div>' +
+        '<p class="hint" id="tkTip"></p>' +
+        '<div class="bp-acts"><button class="btn btn-ghost" id="tkCancel" type="button">取消</button>' +
+        '<button class="btn btn-primary" id="tkOk" type="button">' + (isBind ? '验证并绑定' : '验证并登录') + '</button></div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'tkCancel') close(); });
+    $('tkInput').focus();
+
+    $('tkOk').addEventListener('click', async () => {
+      const token = $('tkInput').value.trim();
+      const tip = $('tkTip');
+      if (!token) { tip.textContent = '先把令牌粘进来'; return; }
+      const btn = $('tkOk');
+      btn.disabled = true;
+      btn.textContent = '验证中…';
+      tip.textContent = '正在用令牌读账号信息…';
+      try {
+        const r = await fetch('/api/auth/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ provider, token })
+        });
+        const d = await r.json();
+        if (!d.ok) throw new Error(d.message || '读取失败');
+        if (isBind || state.user) {
+          toast('已绑定 ' + meta.label + '：' + d.profile.name, 'ok');
+          close();
+          if (state.user) renderMe('games');
+          return;
+        }
+        state.user = d.user;
+        close();
+        await enterApp();
+        toast(d.created ? '已用 ' + meta.label + ' 建号并登录' : '已用 ' + meta.label + ' 登录', 'ok');
+      } catch (err) {
+        tip.textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = isBind ? '验证并绑定' : '验证并登录';
+      }
+    });
+  }
 
   $('phoneToggle').addEventListener('click', () => {
     $('phoneBox').classList.toggle('hidden');
@@ -1263,24 +1340,28 @@
 
     const pRows = ['gitee', 'github', 'wechat'].map((key) => {
       const info = (links.providers || {})[key] || { label: key, ready: false, bound: false };
-      if (!info.ready) {
-        return row(info.label, '站长还没开通', '<button class="ghost" disabled type="button">未开通</button>');
-      }
+      const tokenMode = key !== 'wechat';
       if (info.bound) {
         return row(info.label, '已绑定 · ' + esc(info.name || ''), '<button class="ghost" data-unbind="' + key + '" type="button">解绑</button>');
       }
-      return row(info.label, '未绑定', '<button data-bind-oauth="' + key + '" type="button">去绑定</button>');
+      if (tokenMode) {
+        return row(info.label, '未绑定（用令牌）', '<button data-bind-oauth="' + key + '" type="button">填令牌绑定</button>');
+      }
+      if (!info.ready) {
+        return row(info.label, '站长还没开通权限', '<button class="ghost" disabled type="button">未开通</button>');
+      }
+      return row(info.label, '未绑定', '<button data-bind-oauth="' + key + '" type="button">去授权</button>');
     }).join('');
 
     const adminCfg = me2.role === 'admin'
       ? '<div class="acct-cfg" id="acctCfg">' +
-          '<p class="cfg-tip">站长配置：填 <b>Client ID / Secret</b>（Gitee、GitHub）或 <b>AppID / AppSecret</b>（微信）。' +
-          '平台后台的回调地址统一填：<br><b>' + location.origin + '/api/oauth/gitee/callback</b> · ' +
-          location.origin + '/api/oauth/github/callback · ' + location.origin + '/api/oauth/wechat/callback</p>' +
-          ['gitee', 'github', 'wechat'].map((key) => {
+          '<p class="cfg-tip">Gitee / GitHub 走<b>用户自备令牌直读</b>，站内不用配任何密钥；' +
+          '微信必须跳转授权，需要开放平台「网站应用」的 <b>AppID / AppSecret</b>，回调地址填：<br>' +
+          '<b>' + location.origin + '/api/oauth/wechat/callback</b></p>' +
+          ['wechat'].map((key) => {
             const info = (links.providers || {})[key] || {};
-            const idWord = key === 'wechat' ? 'AppID' : 'Client ID';
-            const secWord = key === 'wechat' ? 'AppSecret' : 'Secret';
+            const idWord = 'AppID';
+            const secWord = 'AppSecret';
             return '<div class="cfg-row" data-cfg="' + key + '">' +
               '<input type="text" data-role="id" placeholder="' + (info.label || key) + ' ' + idWord + '" />' +
               '<input type="password" data-role="secret" placeholder="' + secWord + '（留空表示不修改）" />' +
@@ -1320,9 +1401,13 @@
     bindOauthBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const p = btn.dataset.bindOauth;
-        const info = ((me.links || {}).providers || {})[p];
-        if (!info || !info.ready) return toast('这个平台还没配置', 'err');
-        location.href = '/api/oauth/' + p + '/start';
+        if (p === 'wechat') {
+          const info = ((me.links || {}).providers || {})[p];
+          if (!info || !info.ready) return toast('微信还没配 AppID / AppSecret', 'err');
+          location.href = '/api/oauth/wechat/start';
+          return;
+        }
+        openTokenLogin(p, 'bind');
       });
     });
 

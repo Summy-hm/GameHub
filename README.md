@@ -80,20 +80,23 @@ Dockerfile           # node:22-alpine，PORT=3000
 - 首个注册的账号自动获得 `admin` 角色，用于处理举报与隐藏作品。
 - 外链健康检查需要出网；若平台限制出网，入口会保留最后一次检测结果。
 
-## 第三方登录配置
+## 第三方登录
 
-站点信息里的回调地址（必须与平台后台完全一致）：
+**Gitee / GitHub：令牌直读，不需要 OAuth 跳转、不需要站长配密钥。**
+用户在登录页点「Gitee 令牌 / GitHub 令牌」，粘贴自己的 Personal Access Token，
+服务端用它调 `api/v5/user`（Gitee）或 `api.github.com/user`（GitHub）读昵称和头像，
+拿到 UID 后登录或绑定。令牌只在这一次请求里使用，不写库。
 
-- Gitee：`https://<你的域名>/api/oauth/gitee/callback`
-- GitHub：`https://<你的域名>/api/oauth/github/callback`
-- 微信：`https://<你的域名>/api/oauth/wechat/callback`
+- Gitee 令牌：`https://gitee.com/profile/personal_access_tokens`，勾 `user_info`。
+- GitHub 令牌：`https://github.com/settings/tokens`，经典令牌勾 `read:user`；
+  细粒度令牌至少给 Metadata 读权限。
+- 权限不足时接口返回 `code: "no_scope"`，前端会把缺失的权限和当前 scope 提示出来；
+  令牌失效返回 `code: "invalid_token"`。
 
-填法二选一：管理员在站内「我的 → 账号与安全」直接填（存 `db.json`），或用环境变量
-`GITEE_CLIENT_ID / GITEE_CLIENT_SECRET`、`GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET`、
-`WECHAT_APP_ID / WECHAT_APP_SECRET`（环境变量优先）。
+**微信：必须跳转授权**，需要开放平台「网站应用」的 AppID / AppSecret（企业资质），
+回调地址 `https://<域名>/api/oauth/wechat/callback`；公众号网页授权是另一套（`snsapi_userinfo`）。
 
-- Gitee：设置 → 第三方应用 → 创建应用，权限勾 `user_info`。
-- GitHub：Settings → Developer settings → OAuth Apps → New OAuth App。
-- 微信：需要开放平台「网站应用」（扫码登录）或公众号网页授权；二维码登录用 `snsapi_login`。
+- 微信的 AppID / AppSecret 可用环境变量 `WECHAT_APP_ID / WECHAT_APP_SECRET`，
+  或由管理员在「我的 → 账号与安全」里填（存 `db.json`）。
 - 手机号：默认没有短信通道，验证码直接返回给页面并自动填入（方便自测）。
   接短信服务时设置环境变量 `SMS_WEBHOOK`（POST `{phone, code, sign}`）即可走真实短信。
