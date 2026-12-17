@@ -3991,7 +3991,9 @@ const server = http.createServer((req, res) => {
   const altHtml = pathname.match(/^\/(?:games?|g|p|play)\/([A-Za-z0-9_-]+)\.html?$/);
   if (altHtml) return movedNotice(res, '/g/' + resolveGameId(altHtml[1]), 301);
 
-  const bareHtml = pathname.match(/^\/([A-Za-z0-9_-]{1,40})\.html?$/);
+  /* 只认「像 ID 的」：纯数字或 8 位以上的 hex。
+     注意别把 /play.html、/index.html 这类真实页面当成作品 ID 跳走 */
+  const bareHtml = pathname.match(/^\/(\d{1,32}|[a-f0-9]{8,32})\.html?$/);
   if (bareHtml) return movedNotice(res, '/g/' + resolveGameId(bareHtml[1]), 301);
 
   const gamesPath = pathname.match(/^\/games\/([A-Za-z0-9_-]+)(\/.*)?$/);
