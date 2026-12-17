@@ -2079,6 +2079,7 @@ async function handleApi(req, res, pathname) {
     });
     runCI(game);
     db.games.push(game);
+    try { gitCommitCode(game, '发布 ' + (game.version || '') + ' · ' + user.username, user.username); } catch (e) {}
     if (isAdmin) {
       (user.followers || []).forEach((fid) => notify(fid, `${user.username} 发布了新作《${v.title}》`, '/play.html?id=' + game.id));
       saveDB();
@@ -2333,6 +2334,7 @@ async function handleApi(req, res, pathname) {
     if (patch.version) game.version = /^[vV]/.test(patch.version) ? patch.version : 'v' + patch.version;
     game.updatedAt = nowISO();
     game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed: ['合并 PR：' + pr.title] }]).slice(-20);
+    try { gitCommitCode(game, '合并 PR：' + pr.title + ' · ' + user.username, user.username); } catch (e) {}
     pr.status = 'merged';
     pr.mergedAt = nowISO();
     pr.mergedBy = user.username;
@@ -2458,6 +2460,137 @@ async function handleApi(req, res, pathname) {
     }
   }
 
+  /* ---------- 分支 / 提交 / 回滚 ---------- */
+  const gitInfoM = pathname.match(/^\/api\/games\/([a-f0-9]+)\/git$/);
+  if (gitInfoM && method === 'GET') {
+    const game = db.games.find((g) => g.id === gitInfoM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const dir = repoOf(game);
+    const branches = dir ? listBranches(dir) : [];
+    const mainBranch = branches.find((b) => b.name === 'main');
+    return sendJSON(res, 200, {
+      ok: true,
+      hasRepo: !!dir,
+      gitAvailable: gitAvailable(),
+      branches,
+      commits: dir ? listCommits(dir, 'main', 30) : [],
+      mainSubject: mainBranch ? mainBranch.subject : '',
+      version: game.version || ''
+    });
+  }
+
+  const gitCommitsM = pathname.match(/^\/api\/games\/([a-f0-9]+)\/git\/commits$/);
+  if (gitCommitsM && method === 'GET') {
+    const game = db.games.find((g) => g.id === gitCommitsM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const dir = repoOf(game);
+    if (!dir) return sendJSON(res, 200, { ok: true, commits: [] });
+    const ref = String(url.searchParams.get('ref') || 'main').slice(0, 80);
+    if (!/^[A-Za-z0-9._\-\/]+$/.test(ref)) return sendJSON(res, 400, { ok: false, message: '分支名不合法' });
+    return sendJSON(res, 200, { ok: true, ref, commits: listCommits(dir, ref, 40) });
+  }
+
+  const gitFileM = pathname.match(/^\/api\/games\/([a-f0-9]+)\/git\/file$/);
+  if (gitFileM && method === 'GET') {
+    const game = db.games.find((g) => g.id === gitFileM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const user = getSessionUser(req);
+    const ref = String(url.searchParams.get('ref') || 'main').slice(0, 80);
+    if (!/^[A-Za-z0-9._\-\/]+$/.test(ref)) return sendJSON(res, 400, { ok: false, message: '引用不合法' });
+    if (ref !== 'main' && !(user && canEditGame(game, user))) {
+      return sendJSON(res, 403, { ok: false, message: '只有作者或协作者能看非主线内容' });
+    }
+    const dir = repoOf(game);
+    if (!dir) return sendJSON(res, 404, { ok: false, message: '这个作品还没有 git 仓库（用 git 推一次就会有）' });
+    let code = gitShow(dir, ref + ':index.html');
+    if (!code) code = gitShow(dir, ref + ':index.htm');
+    if (!code) return sendJSON(res, 404, { ok: false, message: '这个版本里没有 index.html' });
+    return sendJSON(res, 200, { ok: true, ref, code, size: Buffer.byteLength(code), version: versionOfRef(dir, ref) });
+  }
+
+  const gitMergeM = pathname.match(/^\/api\/games\/([a-f0-9]+)\/git\/merge$/);
+  if (gitMergeM && method === 'POST') {
+    const game = db.games.find((g) => g.id === gitMergeM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const user = getSessionUser(req);
+    if (!user || !canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限合并这个作品' });
+    const dir = repoOf(game);
+    if (!dir) return sendJSON(res, 400, { ok: false, message: '还没有 git 仓库' });
+    const body = await readBody(req);
+    const branch = String(body.branch || '').slice(0, 80);
+    if (!branch || branch === 'main') return sendJSON(res, 400, { ok: false, message: '选一个非 main 的分支' });
+    if (!listBranches(dir).some((b) => b.name === branch)) return sendJSON(res, 404, { ok: false, message: '分支不存在' });
+    let code = gitShow(dir, branch + ':index.html');
+    if (!code) return sendJSON(res, 400, { ok: false, message: '这个分支里没有 index.html' });
+    if (Buffer.byteLength(code) > MAX_CODE_BYTES) return sendJSON(res, 400, { ok: false, message: '分支里的代码超过 200KB' });
+    const sha = gitRun(dir, ['rev-parse', branch]).out.trim();
+    gitRun(dir, ['update-ref', 'refs/heads/main', sha]);
+    game.code = code;
+    game.codeSize = Buffer.byteLength(code);
+    game.codeUpdatedAt = nowISO();
+    game.updatedAt = nowISO();
+    const ver = versionOfRef(dir, 'main');
+    if (ver) game.version = ver;
+    game.urls = withInnerUrl(game.urls, game.id, game.code);
+    game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed: ['合并分支 ' + branch + '（' + user.username + '）'] }]).slice(-20);
+    const ci = runCI(game);
+    saveDB();
+    notify(game.ownerId, '《' + game.title + '》合并了分支 ' + branch, '/play.html?id=' + game.id);
+    return sendJSON(res, 200, { ok: true, version: game.version, ci, branch });
+  }
+
+  const gitRevertM = pathname.match(/^\/api\/games\/([a-f0-9]+)\/git\/revert$/);
+  if (gitRevertM && method === 'POST') {
+    const game = db.games.find((g) => g.id === gitRevertM[1]);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    const user = getSessionUser(req);
+    if (!user || !canEditGame(game, user)) return sendJSON(res, 403, { ok: false, message: '没有权限回滚这个作品' });
+    const dir = repoOf(game);
+    if (!dir) return sendJSON(res, 400, { ok: false, message: '还没有 git 仓库' });
+    const body = await readBody(req);
+    const ref = String(body.ref || '').slice(0, 80);
+    if (!/^[A-Za-z0-9._\-\/]+$/.test(ref)) return sendJSON(res, 400, { ok: false, message: '引用不合法' });
+    let code = gitShow(dir, ref + ':index.html');
+    if (!code) code = gitShow(dir, ref + ':index.htm');
+    if (!code) return sendJSON(res, 404, { ok: false, message: '这个提交里没有 index.html' });
+    if (Buffer.byteLength(code) > MAX_CODE_BYTES) return sendJSON(res, 400, { ok: false, message: '代码超过 200KB' });
+    const short = gitRun(dir, ['rev-parse', '--short', ref]).out.trim() || ref.slice(0, 7);
+    game.code = code;
+    game.codeSize = Buffer.byteLength(code);
+    game.codeUpdatedAt = nowISO();
+    game.updatedAt = nowISO();
+    game.version = 'v0.0.0+' + short.slice(0, 7);
+    game.urls = withInnerUrl(game.urls, game.id, game.code);
+    game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed: ['回滚到 ' + short + '（' + user.username + '）'] }]).slice(-20);
+    try { gitCommitCode(game, '回滚到 ' + short + ' · ' + user.username, user.username); } catch (e) {}
+    const ci = runCI(game);
+    saveDB();
+    notify(game.ownerId, '《' + game.title + '》回滚到 ' + short, '/play.html?id=' + game.id);
+    return sendJSON(res, 200, { ok: true, version: game.version, ci, short });
+  }
+
+  const prDiffM = pathname.match(/^\/api\/pulls\/([a-f0-9]+)\/diff$/);
+  if (prDiffM && method === 'GET') {
+    const pr = (db.pulls || []).find((p) => p.id === prDiffM[1]);
+    if (!pr) return sendJSON(res, 404, { ok: false, message: 'PR 不存在' });
+    const game = db.games.find((g) => g.id === pr.gameId);
+    if (!game) return sendJSON(res, 404, { ok: false, message: '作品不存在' });
+    return sendJSON(res, 200, {
+      ok: true,
+      status: pr.status,
+      changed: pr.changed || [],
+      base: { code: game.code || '', title: game.title, version: game.version || '', intro: game.intro || '', tags: game.tags || [] },
+      head: {
+        hasCode: pr.patch && typeof pr.patch.code === 'string',
+        code: (pr.patch && typeof pr.patch.code === 'string') ? pr.patch.code : '',
+        title: (pr.patch && pr.patch.title) || '',
+        version: (pr.patch && pr.patch.version) || '',
+        intro: (pr.patch && pr.patch.intro) || '',
+        tags: (pr.patch && pr.patch.tags) || null
+      }
+    });
+  }
+
   /* 单个游戏 */
   const gameMatch = pathname.match(/^\/api\/games\/([a-f0-9]+)$/);
   if (gameMatch) {
@@ -2556,6 +2689,9 @@ async function handleApi(req, res, pathname) {
         code: v.code, version: v.version || game.version || '', archived: false, updatedAt: nowISO()
       });
       runCI(game);
+      try {
+        gitCommitCode(game, '更新 ' + (game.version || '') + (changed.length ? ' · ' + changed.join('、') : '') + ' · ' + viewer.username, viewer.username);
+      } catch (e) {}
       if (codeChanged) {
         game.codeSize = v.code ? Buffer.byteLength(v.code) : 0;
         game.codeUpdatedAt = v.code.trim() ? nowISO() : '';
@@ -3015,6 +3151,45 @@ function gitVersion(repoDir) {
   }
 }
 
+function gitCommitCode(game, message, author) {
+  if (!gitAvailable() || !game || !game.code) return '';
+  try {
+    const dir = initRepo(game);
+    const stamp = Date.now() + '-' + Math.random().toString(16).slice(2);
+    const tmp = path.join(DATA_DIR, 'tmp-' + stamp + '.html');
+    const idx = path.join(DATA_DIR, 'tmp-' + stamp + '.index');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(tmp, game.code);
+    const env = Object.assign({}, process.env, {
+      GIT_INDEX_FILE: idx,
+      GIT_AUTHOR_NAME: author || 'GameHub',
+      GIT_AUTHOR_EMAIL: 'gamehub@localhost',
+      GIT_COMMITTER_NAME: author || 'GameHub',
+      GIT_COMMITTER_EMAIL: 'gamehub@localhost'
+    });
+    const hash = spawnSync('git', ['--git-dir', dir, 'hash-object', '-w', tmp], { env });
+    const blob = hash.status === 0 ? hash.stdout.toString().trim() : '';
+    try { fs.unlinkSync(tmp); } catch (e) {}
+    if (!blob) return '';
+    const hasHead = spawnSync('git', ['--git-dir', dir, 'rev-parse', 'HEAD'], { env }).status === 0;
+    if (hasHead) spawnSync('git', ['--git-dir', dir, 'read-tree', 'HEAD'], { env });
+    spawnSync('git', ['--git-dir', dir, 'update-index', '--add', '--cacheinfo', '100644,' + blob + ',index.html'], { env });
+    const tree = spawnSync('git', ['--git-dir', dir, 'write-tree'], { env });
+    const treeSha = tree.status === 0 ? tree.stdout.toString().trim() : '';
+    if (!treeSha) return '';
+    const args = ['--git-dir', dir, 'commit-tree', treeSha];
+    if (hasHead) args.push('-p', 'HEAD');
+    args.push('-m', String(message || '更新').slice(0, 200));
+    const commit = spawnSync('git', args, { env });
+    const sha = commit.status === 0 ? commit.stdout.toString().trim() : '';
+    if (sha) spawnSync('git', ['--git-dir', dir, 'update-ref', 'refs/heads/main', sha], { env });
+    try { fs.unlinkSync(idx); } catch (e) {}
+    return sha;
+  } catch (e) {
+    return '';
+  }
+}
+
 function syncFromGit(game) {
   const dir = gitPath(game.id);
   let code = gitShow(dir, 'HEAD:index.html');
@@ -3035,6 +3210,52 @@ function syncFromGit(game) {
   saveDB();
   notify(game.ownerId, '《' + game.title + '》收到 git 推送，已同步为 ' + (game.version || '最新代码'), '/play.html?id=' + game.id);
   return { version: game.version, ci };
+}
+
+
+/* ---------- 分支 / 提交 / 回滚 ---------- */
+function gitRun(dir, args) {
+  try {
+    const r = spawnSync('git', ['--git-dir', dir].concat(args), { maxBuffer: 48 * 1024 * 1024 });
+    return { ok: r.status === 0, out: (r.stdout || '').toString('utf8'), err: (r.stderr || '').toString('utf8') };
+  } catch (e) {
+    return { ok: false, out: '', err: e.message };
+  }
+}
+
+function repoOf(game) {
+  const dir = gitPath(game.id);
+  return fs.existsSync(path.join(dir, 'HEAD')) ? dir : null;
+}
+
+function listBranches(dir) {
+  const r = gitRun(dir, ['for-each-ref', '--sort=-committerdate',
+    '--format=%(refname:short)%09%(objectname:short)%09%(committerdate:iso)%09%(contents:subject)', 'refs/heads']);
+  if (!r.ok) return [];
+  return r.out.split('\n').filter(Boolean).map((line) => {
+    const q = line.split('\t');
+    return { name: q[0], short: q[1] || '', date: q[2] || '', subject: q[3] || '' };
+  });
+}
+
+function listCommits(dir, ref, limit) {
+  const r = gitRun(dir, ['log', ref, '-n', String(limit || 20),
+    '--pretty=format:%H%x09%h%x09%an%x09%ad%x09%s', '--date=iso']);
+  if (!r.ok) return [];
+  return r.out.split('\n').filter(Boolean).map((line) => {
+    const q = line.split('\t');
+    return { sha: q[0], short: q[1], author: q[2], date: q[3], subject: q[4] || '' };
+  });
+}
+
+function versionOfRef(dir, ref) {
+  const t = gitRun(dir, ['describe', '--tags', '--abbrev=0', ref]);
+  if (t.ok && t.out.trim()) {
+    const tag = t.out.trim();
+    return /^[vV]/.test(tag) ? tag.slice(0, 20) : 'v' + tag.slice(0, 19);
+  }
+  const h = gitRun(dir, ['rev-parse', '--short', ref]);
+  return h.ok && h.out.trim() ? 'v0.0.0+' + h.out.trim().slice(0, 7) : '';
 }
 
 function gitBackend(req, res, pathname) {
