@@ -48,6 +48,13 @@
   .phone-line{display:flex;gap:8px}
   .phone-line input{flex:1;min-width:0}
   .phone-line .btn{flex:0 0 auto;padding:0 14px;font-size:12.5px;white-space:nowrap}
+  .tk-line{position:relative;display:flex;align-items:center}
+  .tk-line input{flex:1;padding-right:88px !important;letter-spacing:1px}
+  .tk-line input[type=password]{-webkit-text-security:disc;letter-spacing:2px}
+  .tk-eye{position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:7px 10px;border-radius:9px;
+    border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#9aa6c4;
+    font-size:11.5px;cursor:pointer;white-space:nowrap}
+  .tk-eye:hover{color:#d8d1ff;border-color:rgba(124,92,255,.45)}
   .wx-box{width:min(400px,92vw);text-align:center}
   .wx-box .hint{text-align:left}
   .wx-qr{display:flex;align-items:center;justify-content:center;min-height:360px;padding:10px;
@@ -1025,9 +1032,13 @@
         '<h3>' + (isBind ? '绑定' : '用 ') + ' ' + meta.label + (isBind ? '' : ' 令牌登录') + '</h3>' +
         '<p class="hint" style="margin:0 0 12px">不用跳转授权页：去 ' +
           '<a href="' + meta.url + '" target="_blank" rel="noopener" style="color:#a898ff">' + meta.url.replace('https://', '') + '</a> ' +
-          '生成一个令牌，粘进来就行。' + meta.scope + '。令牌只用来读一次昵称和头像，不会存到服务器。</p>' +
+          '生成一个令牌，粘进来就行。' + meta.scope + '。令牌只用来读一次昵称和头像，不会存到服务器。' +
+          '输入框默认显示为圆点，点「👁 显示」可以核对是否粘对。</p>' +
         '<div class="field"><label>访问令牌</label>' +
-          '<input id="tkInput" type="password" autocomplete="off" spellcheck="false" placeholder="' + meta.ph + '" /></div>' +
+          '<div class="tk-line">' +
+            '<input id="tkInput" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="' + meta.ph + '" />' +
+            '<button class="tk-eye" id="tkEye" type="button" title="显示 / 隐藏">👁 显示</button>' +
+          '</div></div>' +
         '<p class="hint" id="tkTip"></p>' +
         '<div class="bp-acts"><button class="btn btn-ghost" id="tkCancel" type="button">取消</button>' +
         '<button class="btn btn-primary" id="tkOk" type="button">' + (isBind ? '验证并绑定' : '验证并登录') + '</button></div>' +
@@ -1035,6 +1046,13 @@
     document.body.appendChild(mask);
     const close = () => mask.remove();
     mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'tkCancel') close(); });
+    $('tkEye').addEventListener('click', () => {
+      const box = $('tkInput');
+      const show = box.type === 'password';
+      box.type = show ? 'text' : 'password';
+      $('tkEye').textContent = show ? '🙈 隐藏' : '👁 显示';
+      box.focus();
+    });
     $('tkInput').focus();
 
     $('tkOk').addEventListener('click', async () => {
