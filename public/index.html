@@ -649,7 +649,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261217d';
+  const BUILD_TAG = '20261217e';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1513,7 +1513,12 @@
       }
 
       if (!state.browseGames.length) {
-        box.innerHTML = '<div class="empty"><div class="icon">🔍</div><h3>没有找到匹配的作品</h3><p>换个关键词，或者点掉筛选条件试试。</p></div>';
+        const noFilter = !state.filters.q && (!state.filters.category || state.filters.category === '全部') && !state.filters.tag && !state.filters.status;
+        box.innerHTML = (noFilter && data.total === 0)
+          ? '<div class="empty"><div class="icon">🎮</div><h3>库还是空的</h3>' +
+            '<p>这个站还一个作品都没有。你可以是第一作者：贴上链接，或者直接在线写代码，30 秒就能发出来。</p>' +
+            '<a class="btn btn-primary" href="#/new">发布第一个作品</a></div>'
+          : '<div class="empty"><div class="icon">🔍</div><h3>没有找到匹配的作品</h3><p>换个关键词，或者点掉筛选条件试试。</p></div>';
         return;
       }
       box.innerHTML = gridHTML(state.browseGames) +
