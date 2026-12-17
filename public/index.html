@@ -805,7 +805,8 @@
         ((g.version || g.ci)
           ? '<div class="card-ver">' +
               (g.version ? '<span class="ver">' + esc(g.version) + '</span>' : '') +
-              (g.ci ? '<span class="ci ' + (g.ci.status === 'pass' ? 'ok' : 'bad') + '">CI ' + (g.ci.status === 'pass' ? '通过' : '失败') + ' ' + g.ci.pass + '/' + g.ci.total + '</span>' : '') +
+              (g.ci ? '<span class="ci ' + (g.ci.status === 'pass' ? 'ok' : 'bad') + '" title="CI 自动化构建：发布或更新后自动检查入口、体积与结构">自动化构建 ' +
+                (g.ci.status === 'pass' ? '通过' : '有警告') + ' ' + g.ci.pass + '/' + g.ci.total + '</span>' : '') +
             '</div>'
           : '') +
         '<p class="intro">' + esc(g.intro) + '</p>' +

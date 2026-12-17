@@ -424,8 +424,8 @@
         ((c.ok !== undefined ? c.ok : c.pass) ? '✔' : '✖') + '</span>' +
         '<span class="t">' + esc(c.name || '') + (c.detail ? ' <span class="d">' + esc(c.detail) + '</span>' : '') + '</span></div>'
     ).join('');
-    return '<h2>质量检查 CI</h2>' +
-      '<p class="sub">最近一次自动检查：' + game.ci.pass + '/' + game.ci.total + ' 通过' +
+    return '<h2>自动化构建 CI</h2>' +
+      '<p class="sub">CI（自动化构建）最近一次检查：' + game.ci.pass + '/' + game.ci.total + ' 通过' +
         (game.ci.at ? ' · ' + timeText(game.ci.at) : '') +
         (game.ci.version ? ' · 对应版本 ' + esc(game.ci.version) : '') + '</p>' +
       '<div>' + checks + '</div>';
@@ -475,7 +475,7 @@
       (ciBlock() ? '<div style="height:18px"></div>' : '') +
       orgBlock() +
       '<h2 style="margin-top:18px">拉取请求 PR</h2>' +
-      '<p class="sub" id="prSub">正在读取…</p>' +
+      '<p class="sub" id="prSub">PR（拉取请求）就是不改别人代码、先提个方案让别人合并：正在读取…</p>' +
       '<div id="prList"></div>' +
       prFormHTML() +
       gitBlock() +

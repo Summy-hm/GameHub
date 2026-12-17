@@ -38,7 +38,7 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], orgs: [], pulls: [], settings: { oauth: {} } };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, settings: { oauth: {} } };
 
 function normalizeUser(u) {
   const merged = Object.assign(
@@ -121,6 +121,7 @@ function readDBFile(file) {
     reports: parsed.reports || [],
     orgs: (parsed.orgs || []).map((o) => Object.assign({ members: [] }, o)),
     pulls: (parsed.pulls || []).filter((p) => p && p.id),
+    seq: Number(parsed.seq) || 0,
     settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : { oauth: {} }
   };
 }
@@ -212,6 +213,23 @@ function saveDB() {
 
 function uid() {
   return crypto.randomBytes(9).toString('hex');
+}
+
+/* 作品 ID：随机数字，位数不超过该作品的发布序号位数，且不重复
+   第 5 个发布 → 序号 5 是 1 位 → ID 取 1~9；第 12 个 → 2 位 → 1~99 */
+function nextGameId() {
+  const seq = Math.max(Number(db.seq) || 0, (db.games || []).length) + 1;
+  db.seq = seq;
+  const cap = Math.pow(10, String(seq).length) - 1;
+  const used = new Set((db.games || []).map((g) => String(g.id)));
+  for (let i = 0; i < 400; i++) {
+    const id = String(1 + Math.floor(Math.random() * cap));
+    if (!used.has(id)) return id;
+  }
+  for (let n = 1; n <= cap; n++) {
+    if (!used.has(String(n))) return String(n);
+  }
+  return String(cap + 1);
 }
 const nowISO = () => new Date().toISOString();
 const now = () => Date.now();
@@ -2044,7 +2062,7 @@ async function handleApi(req, res, pathname) {
     const v = parsed.value;
 
     const isAdmin = user.role === 'admin';
-    const gameId = uid();
+    const gameId = nextGameId();
     const game = normalizeGame({
       id: gameId,
       ownerId: user.id,
