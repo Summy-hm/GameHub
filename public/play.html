@@ -259,6 +259,7 @@
     if (!res.ok || data.ok === false) {
       const err = new Error(data.message || '请求失败');
       err.status = res.status;
+      err.data = data;
       throw err;
     }
     return data;
@@ -381,7 +382,7 @@
       '<div class="entry">' +
         '<div class="idx">' + String(i + 1).padStart(2, '0') + '</div>' +
         '<div class="name"><b>' + esc(u.title) + '</b><span>入口 ' + (i + 1) +
-          ' · ' + (/^\/g\//.test(u.url) ? '站内运行' : esc(u.host || '')) + '</span>' +
+          ' · ' + (/^\/(?:g|play)\//.test(u.url) ? '站内运行' : esc(u.host || '')) + '</span>' +
           (u.ok ? '' : '<span class="dead">链接可能已失效</span>') + '</div>' +
         '<button class="start" type="button" data-open="' + i + '"' + (u.ok ? '' : ' disabled') + '>开始游戏 ▶</button>' +
       '</div>').join('');

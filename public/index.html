@@ -687,7 +687,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261217f';
+  const BUILD_TAG = '20261218a';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -796,6 +796,7 @@
     if (!res.ok || data.ok === false) {
       const err = new Error(data.message || '请求失败');
       err.status = res.status;
+      err.data = data;
       throw err;
     }
     return data;
@@ -3551,7 +3552,16 @@
           if (mBtn) {
             if (!confirm('合并这个 PR？会直接更新作品代码并重跑自动化构建。')) return;
             try { await api('/api/pulls/' + mBtn.dataset.prmerge + '/merge', { method: 'POST' }); toast('已合并', 'ok'); loadPrs(); }
-            catch (err) { toast(err.message, 'err'); }
+            catch (err) {
+              if (err.status === 409 && err.data && err.data.conflict) {
+                if (confirm(err.message + '\n\n要用这个 PR 的版本覆盖主线吗？主线那几行会被换成 PR 的内容。')) {
+                  try {
+                    await api('/api/pulls/' + mBtn.dataset.prmerge + '/merge', { method: 'POST', body: { force: true } });
+                    toast('已用 PR 版本合并', 'ok'); loadPrs();
+                  } catch (e2) { toast(e2.message, 'err'); }
+                }
+              } else toast(err.message, 'err');
+            }
             return;
           }
           if (cBtn) {
@@ -3747,6 +3757,9 @@
   }
 
   (async function boot() {
+    /* 服务端渲染的首屏内容只在爬虫/无 JS 时有用，SPA 起来后移除 */
+    const ssrFallback = document.getElementById('ssrFallback');
+    if (ssrFallback) ssrFallback.remove();
     const oauthErr = consumeOauthError();
     refreshOauthButtons();
     try {

@@ -843,7 +843,7 @@ function readBody(req, limit = 1024 * 512) {
 const publicUser = (u) => ({ id: u.id, username: u.username, avatar: u.avatar || '', createdAt: u.createdAt });
 
 /* 站内代码作品的入口：/g/<gameId>，相对路径，渲染时按当前主机打开 */
-const INNER_URL_RE = /^\/g\/[a-f0-9]+$/;
+const INNER_URL_RE = /^\/(?:g|play)\/[A-Za-z0-9_-]+$/;
 const isInnerUrl = (u) => INNER_URL_RE.test(String(u || ''));
 function absUrl(u) {
   const str = String(u || '');
@@ -1060,7 +1060,7 @@ function parseGamePayload(body, oldGame) {
 
 function withInnerUrl(urls, gameId, code) {
   const list = (urls || []).slice();
-  const inner = '/g/' + gameId;
+  const inner = '/play/' + gameId;
   if (!String(code || '').trim()) return list.filter((u) => !isInnerUrl(u.url));
   const idx = list.findIndex((u) => isInnerUrl(u.url));
   const entry = {
@@ -2318,7 +2318,8 @@ async function handleApi(req, res, pathname) {
       const pr = {
         id: uid(), gameId: game.id, authorId: user.id, authorName: user.username,
         title, body: String(body.body || '').slice(0, 1000), patch, changed,
-        baseVersion: game.version || '', status: 'open', createdAt: nowISO()
+        baseVersion: game.version || '', baseCode: game.code || '',
+        status: 'open', createdAt: nowISO()
       };
       db.pulls.push(pr);
       notify(game.ownerId, user.username + ' 给《' + game.title + '》提交了 PR：' + title, '/play.html?id=' + game.id);
@@ -2358,6 +2359,20 @@ async function handleApi(req, res, pathname) {
     }
 
     const patch = pr.patch || {};
+    const body = await readBody(req);
+    const force = !!(body && body.force);
+    if (typeof patch.code === 'string' && !force) {
+      const cf = mergeConflict(pr.baseCode != null ? pr.baseCode : '', patch.code, game.code || '');
+      if (cf.conflict) {
+        return sendJSON(res, 409, {
+          ok: false,
+          conflict: true,
+          lines: cf.lines || [],
+          message: '这个 PR 改的段落，主线（main）后来也被改过。第 ' + (cf.lines || []).join('、') +
+            ' 行附近两边不一样，直接合会悄悄覆盖掉别人的改动。'
+        });
+      }
+    }
     if (typeof patch.code === 'string') {
       game.code = patch.code;
       game.codeSize = Buffer.byteLength(patch.code);
@@ -3122,6 +3137,7 @@ function renderGameDoc(game) {
   return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n' +
     '<title>' + String(game.title || '游戏').replace(/[<>&"]/g, '') + ' · GameHub</title>\n' +
+    '<link rel="canonical" href="/g/' + String(game.id) + '">\n' +
     '<style>html,body{margin:0;height:100%;background:#05060a;overflow:hidden}' +
     'iframe{display:block;width:100%;height:100%;border:0;background:#000}</style>\n' +
     '</head>\n<body>\n' +
@@ -3129,6 +3145,294 @@ function renderGameDoc(game) {
     'allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write" ' +
     'referrerpolicy="no-referrer" srcdoc="' + attr + '"></iframe>\n' +
     '</body>\n</html>';
+}
+
+/* ==================== 服务端渲染（SEO） ==================== */
+const escHTML = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+function siteBase(req) {
+  const host = (req && req.headers.host) || ('localhost:' + PORT);
+  const proto = String((req && req.headers['x-forwarded-proto']) || 'https').split(',')[0].trim();
+  return proto + '://' + host;
+}
+
+const SSR_CSS = [
+  '*{box-sizing:border-box}',
+  'body{margin:0;background:#080b12;color:#eef2ff;font-family:"PingFang SC","Microsoft YaHei",-apple-system,Segoe UI,sans-serif;line-height:1.7}',
+  'a{color:inherit;text-decoration:none}',
+  'img{max-width:100%;display:block}',
+  '.wrap{max-width:960px;margin:0 auto;padding:20px 18px 60px}',
+  '.top{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid rgba(255,255,255,.09);flex-wrap:wrap}',
+  '.top b{font-size:16px;letter-spacing:.5px}',
+  '.top nav{margin-left:auto;display:flex;gap:14px;font-size:13px;color:#9aa6c4}',
+  'h1{font-size:26px;margin:18px 0 8px}',
+  'h2{font-size:17px;margin:26px 0 10px}',
+  '.meta{font-size:12.5px;color:#9aa6c4;display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px}',
+  '.pill{display:inline-block;font-size:11.5px;padding:3px 9px;border-radius:999px;background:rgba(124,92,255,.16);color:#cfd6ff;margin-right:6px}',
+  '.cover{width:100%;border-radius:14px;border:1px solid rgba(255,255,255,.1);margin:12px 0}',
+  '.intro{color:#c7d0e6;font-size:14.5px;white-space:pre-wrap}',
+  '.btns{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}',
+  '.btn{display:inline-block;padding:10px 18px;border-radius:12px;background:#7c5cff;color:#fff;font-size:14px;font-weight:600}',
+  '.btn.ghost{background:rgba(255,255,255,.07);color:#dfe6ff;border:1px solid rgba(255,255,255,.14)}',
+  '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}',
+  '.card{border:1px solid rgba(255,255,255,.09);border-radius:14px;overflow:hidden;background:rgba(255,255,255,.03)}',
+  '.card .ph{aspect-ratio:16/9;background:linear-gradient(135deg,#241a4d,#0d1a2c);display:flex;align-items:center;justify-content:center;color:#7c89a8;font-size:12px}',
+  '.card .bd{padding:10px 12px 12px}',
+  '.card h3{margin:0 0 4px;font-size:14px}',
+  '.card p{margin:0;font-size:12px;color:#9aa6c4;max-height:3.4em;overflow:hidden}',
+  '.card .cf{font-size:11px;color:#7c89a8;margin-top:6px;display:flex;gap:8px;flex-wrap:wrap}',
+  '.cats{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}',
+  '.cats a{font-size:12.5px;padding:6px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.12);color:#c3cde5}',
+  '.cats a.on{background:rgba(34,211,238,.16);border-color:rgba(34,211,238,.5);color:#9fe8f5}',
+  '.pager{display:flex;gap:8px;justify-content:center;margin:22px 0;font-size:13px}',
+  '.pager a,.pager span{padding:7px 13px;border-radius:10px;border:1px solid rgba(255,255,255,.12)}',
+  '.pager span.cur{background:rgba(124,92,255,.25);border-color:rgba(124,92,255,.5)}',
+  'footer{margin-top:36px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);font-size:12px;color:#6f7c9c}'
+].join('');
+
+function seoHead(opts) {
+  const o = opts || {};
+  const tags = [];
+  tags.push('<meta name="description" content="' + escHTML(o.desc || '') + '">');
+  if (o.canonical) tags.push('<link rel="canonical" href="' + escHTML(o.canonical) + '">');
+  tags.push('<meta name="robots" content="' + (o.noindex ? 'noindex,follow' : 'index,follow') + '">');
+  tags.push('<meta property="og:site_name" content="GameHub">');
+  tags.push('<meta property="og:type" content="' + (o.type || 'website') + '">');
+  tags.push('<meta property="og:title" content="' + escHTML(o.title || '') + '">');
+  tags.push('<meta property="og:description" content="' + escHTML(o.desc || '') + '">');
+  if (o.canonical) tags.push('<meta property="og:url" content="' + escHTML(o.canonical) + '">');
+  if (o.image) tags.push('<meta property="og:image" content="' + escHTML(o.image) + '">');
+  tags.push('<meta name="twitter:card" content="' + (o.image ? 'summary_large_image' : 'summary') + '">');
+  if (o.jsonld) tags.push('<script type="application/ld+json">' + JSON.stringify(o.jsonld) + '</script>');
+  return tags.join('\n');
+}
+
+function coverAbs(req, game) {
+  const shots = game.screenshots || [];
+  if (!shots.length) return '';
+  return siteBase(req) + shots[0];
+}
+
+function ssrHeader(req) {
+  return '<div class="top"><b>🎮 GAMEHUB</b><nav>' +
+    '<a href="/">首页</a><a href="/browse">全部作品</a><a href="/browse?sort=views">最多浏览</a>' +
+    '<a href="/index.html">登录 / 发布</a></nav></div>';
+}
+
+function ssrCard(req, game) {
+  const cover = coverAbs(req, game);
+  const st = ratingStats(game);
+  return '<a class="card" href="/g/' + encodeURIComponent(game.id) + '">' +
+    (cover ? '<img src="' + escHTML(cover) + '" alt="' + escHTML(game.title) + ' 封面" loading="lazy" style="width:100%;aspect-ratio:16/9;object-fit:cover">'
+      : '<div class="ph">' + escHTML(game.category || '作品') + '</div>') +
+    '<div class="bd"><h3>' + escHTML(game.title) + '</h3>' +
+      '<p>' + escHTML(String(game.intro || '').slice(0, 90)) + '</p>' +
+      '<div class="cf"><span>' + escHTML(game.category || '') + '</span>' +
+        (game.version ? '<span>' + escHTML(game.version) + '</span>' : '') +
+        (st.count ? '<span>★ ' + st.avg.toFixed(1) + '</span>' : '') +
+        '<span>👁 ' + (game.views || 0) + '</span></div>' +
+    '</div></a>';
+}
+
+function publicGames() {
+  return (db.games || []).filter((g) => !g.hidden && (!g.reviewStatus || g.reviewStatus === 'approved'));
+}
+
+function filterGames(list, q, category, tag) {
+  let out = list;
+  if (q) {
+    const k = q.toLowerCase();
+    out = out.filter((g) => (g.title + ' ' + g.intro + ' ' + (g.tags || []).join(' ')).toLowerCase().includes(k));
+  }
+  if (category && category !== '全部') out = out.filter((g) => g.category === category);
+  if (tag) out = out.filter((g) => (g.tags || []).includes(tag));
+  return out;
+}
+
+function renderBrowsePage(req, qp) {
+  const base = siteBase(req);
+  const q = String(qp.get('q') || '').slice(0, 60);
+  const category = String(qp.get('category') || '').slice(0, 30);
+  const tag = String(qp.get('tag') || '').slice(0, 20);
+  const sort = String(qp.get('sort') || 'latest');
+  const page = Math.max(1, Math.min(500, parseInt(qp.get('page') || '1', 10) || 1));
+  const size = 24;
+  let list = filterGames(publicGames(), q, category, tag);
+  list.sort((a, b) => (sort === 'views'
+    ? (b.views || 0) - (a.views || 0)
+    : new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)));
+  const total = list.length;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const slice = list.slice((page - 1) * size, page * size);
+
+  const condText = [q ? '关键词「' + q + '」' : '', category && category !== '全部' ? '分类「' + category + '」' : '', tag ? '#' + tag : '']
+    .filter(Boolean).join(' · ');
+  const title = (condText ? condText + ' · ' : '') + '全部作品' + (page > 1 ? ' 第' + page + '页' : '') + ' · GameHub';
+  const desc = 'GameHub 收录独立游戏与网页小游戏' + (condText ? '（' + condText + '）' : '') +
+    '，共 ' + total + ' 个作品。按分类、标签与浏览热度浏览，点开即玩。';
+
+  const cats = ['全部'].concat(CATEGORIES).map((c) =>
+    '<a class="' + (c === (category || '全部') ? 'on' : '') + '" href="/browse' +
+      (c === '全部' ? '' : '?category=' + encodeURIComponent(c)) + '">' + escHTML(c) + '</a>').join('');
+
+  const pager = [];
+  if (page > 1) pager.push('<a href="/browse?' + new URLSearchParams(Object.assign({}, q ? { q } : {}, category ? { category } : {}, tag ? { tag } : {}, sort !== 'latest' ? { sort } : {}, { page: String(page - 1) })).toString() + '">上一页</a>');
+  pager.push('<span class="cur">' + page + ' / ' + pages + '</span>');
+  if (page < pages) pager.push('<a href="/browse?' + new URLSearchParams(Object.assign({}, q ? { q } : {}, category ? { category } : {}, tag ? { tag } : {}, sort !== 'latest' ? { sort } : {}, { page: String(page + 1) })).toString() + '">下一页</a>');
+
+  const jsonld = {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: title,
+    numberOfItems: total,
+    itemListElement: slice.map((g, i) => ({
+      '@type': 'ListItem', position: (page - 1) * size + i + 1,
+      url: base + '/g/' + encodeURIComponent(g.id), name: g.title
+    }))
+  };
+
+  return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
+    '<title>' + escHTML(title) + '</title>\n' +
+    seoHead({ title, desc, canonical: base + '/browse' + (page > 1 ? '?page=' + page : ''), type: 'website', jsonld }) + '\n' +
+    '<style>' + SSR_CSS + '</style>\n</head>\n<body>\n<div class="wrap">' +
+    ssrHeader(req) +
+    '<h1>' + (condText ? escHTML(condText) : '全部作品') + '</h1>' +
+    '<div class="meta"><span>共 ' + total + ' 个作品</span>' +
+      '<a href="/browse?sort=latest">最新更新</a><a href="/browse?sort=views">最多浏览</a></div>' +
+    '<form action="/browse" method="get" style="margin:0 0 10px"><input name="q" value="' + escHTML(q) +
+      '" placeholder="搜作品名、简介、标签" style="width:100%;padding:11px 14px;border-radius:12px;' +
+      'border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eef2ff;font-size:14px"></form>' +
+    '<div class="cats">' + cats + '</div>' +
+    (slice.length ? '<div class="grid">' + slice.map((g) => ssrCard(req, g)).join('') + '</div>'
+      : '<p class="intro">这个条件下还没有作品。换个分类，或者去 <a href="/index.html#/new" style="color:#9fe8f5">发布第一个</a>。</p>') +
+    '<div class="pager">' + pager.join('') + '</div>' +
+    '<footer>GameHub · 收录网页与独立游戏。' +
+      '<a href="/sitemap.xml" style="color:#9fe8f5">站点地图</a> · ' +
+      '<a href="/index.html" style="color:#9fe8f5">进入互动版</a></footer>' +
+    '</div>\n</body>\n</html>';
+}
+
+function renderLandingPage(req, game) {
+  const base = siteBase(req);
+  const cover = coverAbs(req, game);
+  const st = ratingStats(game);
+  const canonical = base + '/g/' + encodeURIComponent(game.id);
+  const desc = String(game.intro || '').slice(0, 150);
+  const title = '《' + game.title + '》' + (game.category ? ' · ' + game.category : '') + ' · GameHub';
+  const shots = (game.screenshots || []).map((s) =>
+    '<img class="cover" src="' + escHTML(base + s) + '" alt="' + escHTML(game.title) + ' 截图" loading="lazy">').join('');
+  const entries = (game.urls || []).map((u) => {
+    const href = /^\/play\/[A-Za-z0-9_-]+$/.test(String(u.url))
+      ? String(u.url)
+      : (/^\/g\/[A-Za-z0-9_-]+$/.test(String(u.url)) ? '/play/' + game.id : String(u.url));
+    const isInner = /^\/play\//.test(href);
+    const label = u.label || (isInner ? '在线试玩' : '外部链接');
+    return '<a class="btn' + (isInner ? '' : ' ghost') + '" href="' + escHTML(href) + '"' +
+      (isInner ? '' : ' rel="nofollow noopener" target="_blank"') + '>' + escHTML(label) + '</a>';
+  }).join('');
+  const related = filterGames(publicGames().filter((g) => g.id !== game.id), '', game.category, '')
+    .slice(0, 4).map((g) => ssrCard(req, g)).join('');
+  const jsonld = {
+    '@context': 'https://schema.org',
+    '@type': 'VideoGame',
+    name: game.title,
+    description: game.intro || '',
+    url: canonical,
+    genre: game.category || '',
+    applicationCategory: 'Game',
+    operatingSystem: 'Web',
+    author: { '@type': 'Person', name: (game.owner && game.owner.name) || game.ownerName || '' },
+    datePublished: game.createdAt || '',
+    dateModified: game.updatedAt || '',
+    image: cover || undefined,
+    aggregateRating: st.count ? { '@type': 'AggregateRating', ratingValue: st.avg, ratingCount: st.count, bestRating: 5, worstRating: 1 } : undefined
+  };
+
+  return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
+    '<title>' + escHTML(title) + '</title>\n' +
+    seoHead({ title, desc, canonical, image: cover, type: 'article', jsonld }) + '\n' +
+    '<style>' + SSR_CSS + '</style>\n</head>\n<body>\n<div class="wrap">' +
+    ssrHeader(req) +
+    '<div style="margin-top:14px">' +
+      (game.status ? '<span class="pill">' + escHTML(game.status) + '</span>' : '') +
+      (game.category ? '<span class="pill">' + escHTML(game.category) + '</span>' : '') +
+      (game.version ? '<span class="pill">' + escHTML(game.version) + '</span>' : '') +
+      (game.hasCode || game.code ? '<span class="pill">站内运行</span>' : '') +
+    '</div>' +
+    '<h1>' + escHTML(game.title) + '</h1>' +
+    '<div class="meta">' +
+      '<span>作者 ' + escHTML((game.owner && game.owner.name) || game.ownerName || '') + '</span>' +
+      '<span>👁 ' + (game.views || 0) + ' 次浏览</span>' +
+      (st.count ? '<span>★ ' + st.avg.toFixed(1) + '（' + st.count + ' 人评分）</span>' : '') +
+      (game.updatedAt ? '<span>更新于 <time datetime="' + escHTML(game.updatedAt) + '">' + escHTML(String(game.updatedAt).slice(0, 10)) + '</time></span>' : '') +
+    '</div>' +
+    (cover ? '<img class="cover" src="' + escHTML(cover) + '" alt="' + escHTML(game.title) + ' 封面">' : '') +
+    '<p class="intro">' + escHTML(game.intro || '') + '</p>' +
+    '<div class="btns">' + entries + '<a class="btn ghost" href="/index.html#/play/' + encodeURIComponent(game.id) + '">详情与评论</a></div>' +
+    (shots ? '<h2>游戏截图</h2>' + shots : '') +
+    '<h2>关于这个作品</h2><p class="intro">' + escHTML(String(game.intro || '').slice(0, 500)) + '</p>' +
+    (related ? '<h2>同为「' + escHTML(game.category || '') + '」的作品</h2><div class="grid">' + related + '</div>' : '') +
+    '<footer>GameHub · <a href="/browse" style="color:#9fe8f5">看看其它作品</a> · ' +
+      '<a href="/play/' + encodeURIComponent(game.id) + '" style="color:#9fe8f5">直接开玩</a></footer>' +
+    '</div>\n</body>\n</html>';
+}
+
+function renderSitemap(req) {
+  const base = siteBase(req);
+  const urls = [{ loc: base + '/', pri: '1.0' }, { loc: base + '/browse', pri: '0.9' }];
+  CATEGORIES.forEach((c) => urls.push({ loc: base + '/browse?category=' + encodeURIComponent(c), pri: '0.6' }));
+  publicGames().forEach((g) => urls.push({
+    loc: base + '/g/' + encodeURIComponent(g.id), pri: '0.8',
+    mod: String(g.updatedAt || g.createdAt || '').slice(0, 10)
+  }));
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    urls.map((u) => '  <url><loc>' + escHTML(u.loc) + '</loc>' +
+      (u.mod ? '<lastmod>' + u.mod + '</lastmod>' : '') +
+      '<priority>' + u.pri + '</priority></url>').join('\n') +
+    '\n</urlset>\n';
+}
+
+function injectHomeSSR(html, req) {
+  const base = siteBase(req);
+  const list = publicGames().sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)).slice(0, 12);
+  const cards = list.length
+    ? '<div class="grid">' + list.map((g) => ssrCard(req, g)).join('') + '</div>'
+    : '<p class="intro">还没有作品。<a href="/index.html#/new" style="color:#9fe8f5">发布第一个</a>。</p>';
+  const block = '<div id="ssrFallback" style="max-width:960px;margin:0 auto;padding:10px 18px 30px">' +
+    '<style>' + SSR_CSS + '</style>' +
+    '<h1 style="font-size:20px">GameHub · 网页与独立游戏</h1>' +
+    '<p class="intro">收录可以直接在浏览器里玩的作品：增量游戏、像素、解谜、动作。按分类、标签与热度浏览。</p>' +
+    '<p><a class="btn" href="/browse">浏览全部作品</a></p>' +
+    '<h2>最新更新</h2>' + cards + '</div>';
+  const desc = 'GameHub 收录网页与独立游戏，共 ' + publicGames().length + ' 个作品，点开即玩。';
+  let out = String(html);
+  out = out.replace('<body>', '<body>\n' + block);
+  out = out.replace('</head>', seoHead({
+    title: 'GameHub · 网页与独立游戏发布平台',
+    desc,
+    canonical: base + '/',
+    type: 'website',
+    jsonld: {
+      '@context': 'https://schema.org', '@type': 'WebSite', name: 'GameHub', url: base + '/',
+      potentialAction: { '@type': 'SearchAction', target: base + '/browse?q={q}', 'query-input': 'required name=q' }
+    }
+  }) + '\n</head>');
+  return out;
+}
+
+function serveSSR(req, res, html, status) {
+  res.writeHead(status || 200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html, 'utf8'),
+    'Cache-Control': 'public, max-age=60',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(html);
 }
 
 function sendHTML(res, status, html) {
@@ -3143,9 +3447,42 @@ function sendHTML(res, status, html) {
   res.end(body);
 }
 
+function serveGameLanding(req, res, id) {
+  const fixedId = resolveGameId(id);
+  if (fixedId !== String(id)) return movedNotice(res, '/g/' + fixedId + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 301);
+  const game = (db.games || []).find((g) => String(g.id) === String(id));
+  if (!game || game.hidden) {
+    const base = siteBase(req);
+    return serveSSR(req, res,
+      '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
+      '<title>作品不存在 · GameHub</title>\n' +
+      seoHead({ title: '作品不存在 · GameHub', desc: '这个作品不存在或已下架。', canonical: base + '/g/' + encodeURIComponent(id), noindex: true }) + '\n' +
+      '<style>' + SSR_CSS + '</style>\n</head>\n<body>\n<div class="wrap">' +
+      ssrHeader(req) +
+      '<h1>这个作品不存在或已下架</h1>' +
+      '<p class="intro">链接可能拼错了，或者作者已经把作品删掉了。</p>' +
+      '<p><a class="btn" href="/browse">去逛逛别的作品</a></p>' +
+      '<footer>GameHub</footer></div>\n</body>\n</html>', 404);
+  }
+  const viewer = getSessionUser(req);
+  if (game.reviewStatus && game.reviewStatus !== 'approved') {
+    const okViewer = viewer && (viewer.id === game.ownerId || viewer.role === 'admin');
+    if (!okViewer) {
+      return serveSSR(req, res,
+        '<!doctype html><meta charset="utf-8"><title>审核中 · GameHub</title>' +
+        '<style>' + SSR_CSS + '</style><div class="wrap"><h1>这个作品还在审核中</h1>' +
+        '<p class="intro">通过之后才能公开访问。</p><p><a class="btn" href="/browse">看看其它作品</a></p></div>', 403);
+    }
+  }
+  return serveSSR(req, res, renderLandingPage(req, game));
+}
+
 function serveGameDoc(req, res, id) {
   const fixedId = resolveGameId(id);
   if (fixedId !== String(id)) return movedNotice(res, '/g/' + fixedId + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 301);
+  const fixedId2 = resolveGameId(id);
+  if (fixedId2 !== String(id)) return movedNotice(res, '/play/' + fixedId2, 301);
   const game = db.games.find((g) => String(g.id) === String(id));
   const viewer = getSessionUser(req);
   const notFound = () => sendHTML(res, 404,
@@ -3237,6 +3574,74 @@ function gitVersion(repoDir) {
   } catch (e) {
     return '';
   }
+}
+
+/* 行级编辑脚本：base → other 删了哪些行、在哪一行后面插了什么 */
+function lineOps(base, other) {
+  const A = String(base || '').split('\n');
+  const B = String(other || '').split('\n');
+  const dels = new Set();
+  const ins = new Map();
+  let s0 = 0;
+  while (s0 < A.length && s0 < B.length && A[s0] === B[s0]) s0++;
+  let ea = A.length - 1;
+  let eb = B.length - 1;
+  while (ea >= s0 && eb >= s0 && A[ea] === B[eb]) { ea--; eb--; }
+  const midA = A.slice(s0, ea + 1);
+  const midB = B.slice(s0, eb + 1);
+  const n = midA.length;
+  const m = midB.length;
+  if (!n && !m) return { dels, ins, big: false };
+  if (n * m > 6e6) return { dels, ins, big: true };
+  /* LCS 表，回溯出编辑脚本 */
+  const dp = new Array(n + 1);
+  for (let i = 0; i <= n; i++) dp[i] = new Uint32Array(m + 1);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  let i = 0, j = 0;
+  let anchorIdx = s0 - 1; /* base 中「插入点」前一行的绝对下标，-1 表示文件开头 */
+  let buf = [];
+  const flush = () => {
+    if (!buf.length) return;
+    const prev = ins.get(anchorIdx);
+    ins.set(anchorIdx, (prev || []).concat(buf));
+    buf = [];
+  };
+  while (i < n && j < m) {
+    if (midA[i] === midB[j]) { flush(); anchorIdx = s0 + i; i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { flush(); dels.add(s0 + i); i++; }
+    else { buf.push(midB[j]); j++; }
+  }
+  while (i < n) { flush(); dels.add(s0 + i); i++; }
+  while (j < m) { buf.push(midB[j]); j++; }
+  flush();
+  return { dels, ins, big: false };
+}
+
+/* base 是 PR 创建时的代码：head 与当前 main 是否动了同一段 */
+function mergeConflict(base, head, main) {
+  if (!base || !head || head === base) return { conflict: false };
+  if (main === base) return { conflict: false };
+  const H = lineOps(base, head);
+  const M = lineOps(base, main);
+  if (H.big || M.big) {
+    return { conflict: false, coarse: true };
+  }
+  const hits = new Set();
+  H.dels.forEach((i) => { if (M.dels.has(i)) hits.add(i); });
+  H.ins.forEach((lines, p) => {
+    if (!M.ins.has(p)) return;
+    if (M.ins.get(p).join('\n') !== lines.join('\n')) hits.add(Math.max(p, 0));
+  });
+  /* 一边删、另一边在同一位置插入也算撞车 */
+  H.ins.forEach((lines, p) => { if (M.dels.has(p + 1)) hits.add(p + 1); });
+  M.ins.forEach((lines, p) => { if (H.dels.has(p + 1)) hits.add(p + 1); });
+  if (!hits.size) return { conflict: false };
+  const lines = Array.from(hits).sort((a, b) => a - b).slice(0, 8).map((n) => n + 1);
+  return { conflict: true, lines };
 }
 
 function gitCommitCode(game, message, author) {
@@ -3502,6 +3907,18 @@ function maintenance() {
 
 /* ==================== 启动 ==================== */
 loadDB();
+
+/* 站内代码入口从 /g/<id> 迁到 /play/<id>（老数据一次性改写） */
+(function migrateInnerUrls() {
+  let changed = false;
+  (db.games || []).forEach((g) => {
+    (g.urls || []).forEach((u) => {
+      const m = String(u.url || '').match(/^\/g\/([A-Za-z0-9_-]+)$/);
+      if (m && m[1] === String(g.id)) { u.url = '/play/' + g.id; changed = true; }
+    });
+  });
+  if (changed) saveDB();
+})();
 ensureBuiltinAdmin();
 snapshotIfNeeded();
 
@@ -3542,10 +3959,45 @@ const server = http.createServer((req, res) => {
   }
 
   const gdoc = pathname.match(/^\/g\/([A-Za-z0-9_-]+)$/);
-  if (gdoc) return serveGameDoc(req, res, gdoc[1]);
+  if (gdoc) return serveGameLanding(req, res, gdoc[1]);
+
+  const playDoc = pathname.match(/^\/play\/([A-Za-z0-9_-]+)$/);
+  if (playDoc) return serveGameDoc(req, res, playDoc[1]);
+
+  if (pathname === '/browse' || pathname === '/browse/') {
+    return serveSSR(req, res, renderBrowsePage(req, new URL(req.url, 'http://localhost').searchParams));
+  }
+
+  if (pathname === '/robots.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+    return res.end('User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /uploads/\n\nSitemap: ' + siteBase(req) + '/sitemap.xml\n');
+  }
+
+  if (pathname === '/sitemap.xml') {
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=600' });
+    return res.end(renderSitemap(req));
+  }
+
+  if (pathname === '/') {
+    try {
+      const html = injectHomeSSR(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8'), req);
+      return serveSSR(req, res, html);
+    } catch (e) {
+      return serveStatic(req, res, pathname);
+    }
+  }
 
   /* 其它常见写法都跳到正规地址：/game/<id>、/<id>（纯数字或 16 位 hex） */
-  const altGame = pathname.match(/^\/(?:game\/)?(\d{1,32}|[a-f0-9]{16})$/);
+  const altHtml = pathname.match(/^\/(?:games?|g|p|play)\/([A-Za-z0-9_-]+)\.html?$/);
+  if (altHtml) return movedNotice(res, '/g/' + resolveGameId(altHtml[1]), 301);
+
+  const bareHtml = pathname.match(/^\/([A-Za-z0-9_-]{1,40})\.html?$/);
+  if (bareHtml) return movedNotice(res, '/g/' + resolveGameId(bareHtml[1]), 301);
+
+  const gamesPath = pathname.match(/^\/games\/([A-Za-z0-9_-]+)(\/.*)?$/);
+  if (gamesPath) return movedNotice(res, '/g/' + resolveGameId(gamesPath[1]), 301);
+
+  const altGame = pathname.match(/^\/(?:game\/)?(\d{1,32}|[a-f0-9]{8,24})$/);
   if (altGame) {
     return movedNotice(res, '/g/' + resolveGameId(altGame[1]) + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''), 301);
   }
