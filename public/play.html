@@ -304,7 +304,7 @@
       '<div class="entry">' +
         '<div class="idx">' + String(i + 1).padStart(2, '0') + '</div>' +
         '<div class="name"><b>' + esc(u.title) + '</b><span>入口 ' + (i + 1) +
-          ' · ' + esc(u.host || '') + '</span>' +
+          ' · ' + (/^\/g\//.test(u.url) ? '站内运行' : esc(u.host || '')) + '</span>' +
           (u.ok ? '' : '<span class="dead">链接可能已失效</span>') + '</div>' +
         '<button class="start" type="button" data-open="' + i + '"' + (u.ok ? '' : ' disabled') + '>开始游戏 ▶</button>' +
       '</div>').join('');
@@ -327,6 +327,7 @@
         '<div class="kicker">' +
           '<span class="pill">' + esc(game.status) + '</span>' +
           '<span class="pill">' + esc(game.category) + '</span>' +
+          (game.hasCode ? '<span class="pill">站内代码</span>' : '') +
           (game.broken ? '<span class="pill warn">入口全部失效</span>' : '') +
           (game.reviewStatus === 'pending' ? '<span class="pill warn">审核中，仅自己和管理员可见</span>' : '') +
           (game.reviewStatus === 'rejected' ? '<span class="pill warn">已驳回：' + esc(game.reviewNote || '') + '</span>' : '') +

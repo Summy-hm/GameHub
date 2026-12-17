@@ -237,6 +237,21 @@
   .f-row textarea{min-height:110px;resize:vertical;line-height:1.7}
   .f-row input:focus,.f-row textarea:focus,.f-row select:focus{border-color:rgba(124,92,255,.7);box-shadow:0 0 0 4px rgba(124,92,255,.12)}
   .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .card .badge.code-badge{left:auto;right:10px;background:rgba(124,92,255,.85);color:#fff;
+    border:1px solid rgba(168,152,255,.5);font-family:ui-monospace,Menlo,monospace;font-size:10px}
+  .entry-tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  .entry-tabs button{padding:8px 14px;border-radius:10px;cursor:pointer;font-size:12.5px;
+    border:1px solid var(--line);background:rgba(255,255,255,.03);color:#b6c1da;transition:.16s}
+  .entry-tabs button:hover{color:#d8d1ff;border-color:rgba(124,92,255,.4)}
+  .entry-tabs button.on{background:linear-gradient(135deg,#7c5cff,#4d8bff);color:#fff;
+    border-color:transparent;box-shadow:0 6px 18px rgba(124,92,255,.35)}
+  .code-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:9px}
+  .code-bar select{width:auto;min-width:150px}
+  #gCode{width:100%;min-height:340px;resize:vertical;padding:13px 14px;border-radius:12px;
+    border:1px solid var(--line);background:#06070c;color:#cfe0ff;font-size:12.5px;line-height:1.65;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2;white-space:pre;overflow:auto}
+  #gCode:focus{outline:none;border-color:rgba(124,92,255,.6);box-shadow:0 0 0 3px rgba(124,92,255,.12)}
+  @media (max-width:760px){#gCode{min-height:260px;font-size:12px}}
   .url-row{padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:rgba(255,255,255,.02)}
   .url-line{display:flex;gap:8px;align-items:center}
   .url-row .label-input{flex:0 0 108px}
@@ -453,34 +468,69 @@
     if (f) f.src = 'about:blank';
   }
 
+  function ensurePreviewMask() {
+    let mask = document.getElementById('pvMask');
+    if (mask) return mask;
+    mask = document.createElement('div');
+    mask.id = 'pvMask';
+    mask.className = 'pv-mask';
+    mask.innerHTML =
+      '<div class="pv-box">' +
+        '<div class="pv-head"><b>预览</b><span class="pv-url"></span>' +
+          '<button type="button" data-open>新窗口打开</button>' +
+          '<button type="button" data-close>关闭</button></div>' +
+        '<iframe id="pvFrame" referrerpolicy="no-referrer"></iframe>' +
+        '<div class="pv-tip">如果这里空白，通常是对方网站禁止被嵌入，点「新窗口打开」即可；代码预览空白请检查是不是 JS 报错。</div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    mask.addEventListener('click', (e) => {
+      if (e.target === mask || e.target.hasAttribute('data-close')) return closePreview();
+      if (e.target.hasAttribute('data-open')) {
+        const doc = mask.dataset.doc;
+        if (doc) {
+          const url = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+          window.open(url, '_blank', 'noopener');
+          setTimeout(() => URL.revokeObjectURL(url), 120000);
+        } else if (mask.dataset.url) {
+          window.open(mask.dataset.url, '_blank', 'noopener');
+        }
+      }
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+    return mask;
+  }
+
   function openPreview(url) {
     if (!/^https?:\/\//i.test(String(url || ''))) return toast('先填写网址，或上传一个文件', 'err');
-    let mask = document.getElementById('pvMask');
-    if (!mask) {
-      mask = document.createElement('div');
-      mask.id = 'pvMask';
-      mask.className = 'pv-mask';
-      mask.innerHTML =
-        '<div class="pv-box">' +
-          '<div class="pv-head"><b>预览</b><span class="pv-url"></span>' +
-            '<button type="button" data-open>新窗口打开</button>' +
-            '<button type="button" data-close>关闭</button></div>' +
-          '<iframe id="pvFrame" referrerpolicy="no-referrer"></iframe>' +
-          '<div class="pv-tip">这里空白通常是对方网站禁止被嵌入，点「新窗口打开」即可。</div>' +
-        '</div>';
-      document.body.appendChild(mask);
-      mask.addEventListener('click', (e) => {
-        if (e.target === mask || e.target.hasAttribute('data-close')) return closePreview();
-        if (e.target.hasAttribute('data-open')) window.open(mask.dataset.url, '_blank', 'noopener');
-      });
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
-    }
+    const mask = ensurePreviewMask();
+    const frame = mask.querySelector('#pvFrame');
+    delete mask.dataset.doc;
+    frame.removeAttribute('srcdoc');
+    frame.removeAttribute('sandbox');
+    frame.removeAttribute('allow');
     mask.dataset.url = url;
     mask.querySelector('.pv-url').textContent = url;
-    mask.querySelector('#pvFrame').src = url;
+    frame.src = url;
     mask.classList.add('on');
   }
 
+  /* 在线代码预览：sandbox 不透明源，作者代码碰不到站点数据 */
+  function openDocPreview(doc, label) {
+    const mask = ensurePreviewMask();
+    const frame = mask.querySelector('#pvFrame');
+    frame.removeAttribute('src');
+    frame.setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-forms allow-modals allow-popups allow-downloads');
+    frame.setAttribute('allow', 'fullscreen; autoplay; gamepad');
+    frame.srcdoc = String(doc || '');
+    mask.dataset.doc = String(doc || '');
+    delete mask.dataset.url;
+    mask.querySelector('.pv-url').textContent = label || '在线代码预览';
+    mask.classList.add('on');
+  }
+
+  function escapeForAttr(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  }
 
   function toast(msg, type) {
     const el = $('toast');
@@ -553,6 +603,7 @@
     return '<article class="card">' +
       '<a class="cover" href="/play.html?id=' + g.id + '">' + cover +
         '<span class="badge status">' + esc(g.status) + '</span>' +
+        (g.hasCode ? '<span class="badge code-badge">&lt;/&gt; 站内代码</span>' : '') +
         (g.broken ? '<span class="badge warn">链接失效</span>' : '') +
         (g.reviewStatus === 'pending' ? '<span class="badge warn">审核中</span>' : '') +
         (g.reviewStatus === 'rejected' ? '<span class="badge warn">已驳回</span>' : '') +
@@ -1331,16 +1382,216 @@
     });
   }
 
+  /* ---------- 在线写代码：内置模板 ---------- */
+  const CODE_TEMPLATES = {
+    basic: [
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<title>我的游戏</title>',
+      '<style>',
+      '  html,body{margin:0;height:100%;background:#0b0d13;color:#e8eeff;font-family:system-ui;',
+      '    display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;overflow:hidden}',
+      '  h1{font-size:22px;margin:0}',
+      '  button{padding:10px 20px;border-radius:10px;border:0;background:#7c5cff;color:#fff;font-size:15px;cursor:pointer}',
+      '</style>',
+      '</head>',
+      '<body>',
+      '  <h1>你好，GameHub</h1>',
+      '  <p style="color:#9aa6c4;font-size:13px">把下面这段代码改成你的游戏</p>',
+      '  <button id="b">点我</button>',
+      '  <script>',
+      '    let n = 0;',
+      '    const b = document.getElementById("b");',
+      '    b.onclick = () => { n++; b.textContent = "点了 " + n + " 次"; };',
+      '  <\/script>',
+      '</body>',
+      '</html>'
+    ].join('\n'),
+
+    clicker: [
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<title>点击宇宙</title>',
+      '<style>',
+      '  html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 20%,#1b1f3a,#08090f 70%);',
+      '    color:#e8eeff;font-family:system-ui;overflow:hidden;user-select:none}',
+      '  #wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}',
+      '  #score{font-size:28px;font-weight:700;letter-spacing:.5px}',
+      '  #eps{font-size:13px;color:#9aa6c4}',
+      '  #orb{width:150px;height:150px;border-radius:50%;border:0;cursor:pointer;font-size:15px;color:#fff;',
+      '    background:radial-gradient(circle at 35% 30%,#a898ff,#5b3bff 60%,#2a1b7a);',
+      '    box-shadow:0 0 60px rgba(124,92,255,.55);transition:transform .06s}',
+      '  #orb:active{transform:scale(.94)}',
+      '  .shop{display:flex;flex-direction:column;gap:8px;width:min(320px,86vw)}',
+      '  .up{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;',
+      '    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);font-size:13px;cursor:pointer}',
+      '  .up.on{border-color:#7c5cff;background:rgba(124,92,255,.16)}',
+      '  .up small{color:#9aa6c4}',
+      '</style>',
+      '</head>',
+      '<body>',
+      '  <div id="wrap">',
+      '    <div id="score">0</div>',
+      '    <div id="eps">+0 / 秒</div>',
+      '    <button id="orb">点击</button>',
+      '    <div class="shop" id="shop"></div>',
+      '  </div>',
+      '  <script>',
+      '    const state = { points: 0, perClick: 1, eps: 0 };',
+      '    const ups = [',
+      '      { name: "更粗的手指", desc: "+1 每次点击", cost: 10, grow: 1.6, apply: () => state.perClick += 1 },',
+      '      { name: "自动点击器", desc: "+0.5 / 秒", cost: 25, grow: 1.7, apply: () => state.eps += 0.5 },',
+      '      { name: "量子农场", desc: "+5 / 秒", cost: 300, grow: 1.9, apply: () => state.eps += 5 }',
+      '    ];',
+      '    const shop = document.getElementById("shop");',
+      '    function renderShop() {',
+      '      shop.innerHTML = "";',
+      '      ups.forEach((u, i) => {',
+      '        const el = document.createElement("div");',
+      '        el.className = "up" + (state.points >= u.cost ? " on" : "");',
+      '        el.innerHTML = "<span>" + u.name + "<br><small>" + u.desc + "</small></span><b>" + Math.floor(u.cost) + "</b>";',
+      '        el.onclick = () => {',
+      '          if (state.points < u.cost) return;',
+      '          state.points -= u.cost;',
+      '          u.cost *= u.grow;',
+      '          u.apply();',
+      '          renderShop();',
+      '        };',
+      '        shop.appendChild(el);',
+      '      });',
+      '    }',
+      '    document.getElementById("orb").onclick = () => { state.points += state.perClick; renderShop(); };',
+      '    let last = performance.now();',
+      '    function loop(t) {',
+      '      const dt = Math.min(0.1, (t - last) / 1000);',
+      '      last = t;',
+      '      state.points += state.eps * dt;',
+      '      document.getElementById("score").textContent = Math.floor(state.points).toLocaleString();',
+      '      document.getElementById("eps").textContent = "+" + state.eps.toFixed(1) + " / 秒";',
+      '      requestAnimationFrame(loop);',
+      '    }',
+      '    renderShop();',
+      '    requestAnimationFrame(loop);',
+      '  <\/script>',
+      '</body>',
+      '</html>'
+    ].join('\n'),
+
+    breakout: [
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      '<title>打砖块</title>',
+      '<style>',
+      '  html,body{margin:0;height:100%;background:#08090f;overflow:hidden;font-family:system-ui}',
+      '  canvas{display:block;width:100%;height:100%;touch-action:none}',
+      '  #hud{position:fixed;left:14px;top:12px;color:#c9d3ec;font-size:13px;letter-spacing:.5px}',
+      '</style>',
+      '</head>',
+      '<body>',
+      '  <canvas id="c"></canvas>',
+      '  <div id="hud">分数 0</div>',
+      '  <script>',
+      '    const cv = document.getElementById("c");',
+      '    const ctx = cv.getContext("2d");',
+      '    let W = 0, H = 0, score = 0, over = false;',
+      '    function resize() {',
+      '      W = cv.width = cv.clientWidth * devicePixelRatio;',
+      '      H = cv.height = cv.clientHeight * devicePixelRatio;',
+      '    }',
+      '    resize(); addEventListener("resize", resize);',
+      '    let bricks = [];',
+      '    function resetBricks() {',
+      '      bricks = [];',
+      '      for (let r = 0; r < 5; r++) for (let c = 0; c < 7; c++) {',
+      '        bricks.push({ x: (W / 7) * c + W * 0.02, y: H * 0.12 + r * 34, w: W / 7 - W * 0.04, h: 22,',
+      '          hp: r + 1, hue: 250 - r * 26 });',
+      '      }',
+      '    }',
+      '    resetBricks();',
+      '    const paddle = { x: W / 2, y: H - 60, w: Math.min(140, W * 0.25), h: 12 };',
+      '    const ball = { x: W / 2, y: H - 100, vx: 0.28, vy: -0.34, r: 8 };',
+      '    function pointer(x) { paddle.x = Math.max(paddle.w / 2, Math.min(W - paddle.w / 2, x)); }',
+      '    cv.addEventListener("pointermove", (e) => pointer(e.offsetX * devicePixelRatio));',
+      '    cv.addEventListener("pointerdown", (e) => { pointer(e.offsetX * devicePixelRatio); if (over) { over = false; score = 0; resetBricks(); } });',
+      '    let px = W / 2;',
+      '    addEventListener("keydown", (e) => {',
+      '      if (e.key === "ArrowLeft") px -= 40;',
+      '      if (e.key === "ArrowRight") px += 40;',
+      '      pointer(px);',
+      '    });',
+      '    let last = performance.now();',
+      '    function loop(t) {',
+      '      const dt = Math.min(34, t - last); last = t;',
+      '      if (!over) {',
+      '        ball.x += ball.vx * dt; ball.y += ball.vy * dt;',
+      '        if (ball.x < ball.r || ball.x > W - ball.r) ball.vx *= -1;',
+      '        if (ball.y < ball.r) ball.vy *= -1;',
+      '        if (ball.y > H + 40) { over = true; }',
+      '        if (ball.y + ball.r > paddle.y && ball.y < paddle.y + paddle.h &&',
+      '            Math.abs(ball.x - paddle.x) < paddle.w / 2) {',
+      '          ball.vy = -Math.abs(ball.vy);',
+      '          ball.vx += (ball.x - paddle.x) / paddle.w * 0.22;',
+      '        }',
+      '        for (const b of bricks) {',
+      '          if (b.hp <= 0) continue;',
+      '          if (ball.x > b.x && ball.x < b.x + b.w && ball.y > b.y && ball.y < b.y + b.h) {',
+      '            b.hp -= 1; ball.vy *= -1; score += 10;',
+      '            document.getElementById("hud").textContent = "分数 " + score;',
+      '            break;',
+      '          }',
+      '        }',
+      '        if (bricks.every((b) => b.hp <= 0)) { resetBricks(); ball.vx *= 1.08; ball.vy *= 1.08; }',
+      '      }',
+      '      ctx.clearRect(0, 0, W, H);',
+      '      bricks.forEach((b) => {',
+      '        if (b.hp <= 0) return;',
+      '        ctx.fillStyle = "hsl(" + b.hue + ",70%," + (40 + b.hp * 6) + "%)";',
+      '        ctx.fillRect(b.x, b.y, b.w, b.h);',
+      '      });',
+      '      ctx.fillStyle = "#c9d3ec";',
+      '      ctx.fillRect(paddle.x - paddle.w / 2, paddle.y, paddle.w, paddle.h);',
+      '      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);',
+      '      ctx.fillStyle = "#a898ff"; ctx.fill();',
+      '      if (over) {',
+      '        ctx.fillStyle = "rgba(8,9,15,.75)"; ctx.fillRect(0, 0, W, H);',
+      '        ctx.fillStyle = "#e8eeff"; ctx.font = "600 " + Math.round(W / 16) + "px system-ui";',
+      '        ctx.textAlign = "center";',
+      '        ctx.fillText("游戏结束 · 点击重来", W / 2, H / 2);',
+      '      }',
+      '      requestAnimationFrame(loop);',
+      '    }',
+      '    requestAnimationFrame(loop);',
+      '  <\/script>',
+      '</body>',
+      '</html>'
+    ].join('\n')
+  };
+
   function renderPublish(editing) {
     const g = editing || {};
     const cats = state.meta.categories || ['其他'];
     const sts = state.meta.statuses || ['正式版'];
-    const urls = (g.urls && g.urls.length ? g.urls : [{ label: '', url: '' }]).map((u) => ({ label: u.label || '', url: u.url || '' }));
+    const isInner = (u) => /^\/g\/[a-f0-9]+$/.test(String(u || ''));
+    let urls = (g.urls && g.urls.length ? g.urls : [{ label: '', url: '' }])
+      .filter((u) => !isInner(u.url))
+      .map((u) => ({ label: u.label || '', url: u.url || '' }));
+    if (!urls.length) urls = [{ label: '', url: '' }];
     const tags = (g.tags || []).join(' ');
+    const initCode = g.code || '';
+    const startTab = initCode ? 'code' : 'link';
 
     page.innerHTML =
       '<div class="page-head"><div><h2>' + (editing ? '编辑作品' : '发布作品') + '</h2>' +
-        '<p>' + (editing ? '保存后会记录一次更新，收藏了它的人会收到通知。' : '填写基本信息，几分钟就能上线。支持多个入口、分类、标签与状态。') + '</p></div></div>' +
+        '<p>' + (editing ? '保存后会记录一次更新，收藏了它的人会收到通知。' : '填基本信息，加个入口就能上线；也可以直接在浏览器里写代码做游戏。') + '</p></div></div>' +
       '<div id="adminHint" class="hint-banner">正在检查管理员是否在线…</div>' +
       '<div class="form-card">' +
         '<form id="gameForm" novalidate>' +
@@ -1362,10 +1613,31 @@
             '<input id="shotInput" type="file" accept="image/*" multiple hidden /></div>' +
           '<div class="f-row"><label for="gVideo"><span>视频链接</span><span class="counter">选填</span></label>' +
             '<input id="gVideo" type="url" placeholder="https://… 演示或宣传视频" value="' + esc(g.videoUrl || '') + '" /></div>' +
-          '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">最多 8 个，可分别命名</span></label>' +
-            '<div id="urlRows">' + urls.map((u) => urlRowHTML(u)).join('') + '</div>' +
-            '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button>' +
-            '<p class="counter" style="margin:8px 0 0">可以手动填网址，也可以点「上传文件」把 HTML / 图片 / 音频等文件传到服务器，用它的直链当入口，所有人打开都是同一个文件。填好后点「预览」先看一眼。</p>' +
+          '<div class="f-row"><label><span>游戏入口<span class="req">*</span></span><span class="counter">外部链接、上传的文件，或者在线写代码</span></label>' +
+            '<div class="entry-tabs" id="entryTabs">' +
+              '<button type="button" data-tab="link">🔗 链接 / 上传文件</button>' +
+              '<button type="button" data-tab="code">&lt;/&gt; 在线写代码</button>' +
+            '</div>' +
+            '<div id="linkPane">' +
+              '<div id="urlRows">' + urls.map((u) => urlRowHTML(u)).join('') + '</div>' +
+              '<button class="add-url" id="addUrl" type="button">＋ 添加入口</button>' +
+              '<p class="counter" style="margin:8px 0 0">填网址，或点「上传文件」把 HTML / 图片 / 音频传到服务器，用它的直链当入口，所有人打开都是同一个文件；填好可以点「预览」先看一眼。</p>' +
+            '</div>' +
+            '<div id="codePane" style="display:none">' +
+              '<div class="code-bar">' +
+                '<select id="codeTpl">' +
+                  '<option value="">选择模板…</option>' +
+                  '<option value="basic">基础 HTML 模板</option>' +
+                  '<option value="clicker">增量点击器（带升级）</option>' +
+                  '<option value="breakout">Canvas 打砖块</option>' +
+                '</select>' +
+                '<button class="mini" id="codeRun" type="button">▶ 运行预览</button>' +
+                '<button class="mini" id="codeFull" type="button">⛶ 新窗口试玩</button>' +
+                '<span class="counter" id="codeInfo" style="margin-left:auto">0 行 · 0 KB</span>' +
+              '</div>' +
+              '<textarea id="gCode" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在这里写 HTML / CSS / JS，直接就是一个能玩的游戏。按 Tab 缩进。"></textarea>' +
+              '<p class="counter" style="margin:8px 0 0">代码会存进 GameHub，作品入口自动变成站内页 <b>/g/作品ID</b>，谁都能点进去玩；代码最多 200KB。想改回外链，把代码清空保存即可。</p>' +
+            '</div>' +
             '<input id="entryFile" type="file" hidden accept=".html,.htm,.js,.css,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.txt,.md,.mp3,.ogg,.wav,.mp4,.webm,.glb,.gltf,.wasm,.zip,.ico" /></div>' +
           '<div class="form-actions">' +
             '<button class="btn btn-ghost" id="cancelBtn" type="button">取消</button>' +
@@ -1389,7 +1661,7 @@
           box.textContent = '管理员在线，提交后通常很快就能审核通过。';
         } else {
           box.className = 'hint-banner warn';
-          box.textContent = '当前没有管理员在线，作品会先进入待审队列；管理员一上线就能看到并处理。';
+          box.textContent = '当前没有管理员在线，作品会先进入待审队列，系统会先自动检查入口能不能打开。';
         }
       } catch (e) {
         clearTimeout(timer);
@@ -1459,19 +1731,31 @@
       $('shotInput').value = '';
     });
 
-    $('addUrl').addEventListener('click', () => {
-      if ($('urlRows').children.length >= 8) return toast('最多 8 个入口', 'err');
-      const row = document.createElement('div');
-      row.className = 'url-row';
-      row.setAttribute('data-url-row', '');
-      row.innerHTML = urlRowHTML({ label: '', url: '' });
-      $('urlRows').appendChild(row.firstElementChild);
-      bindRemove();
+    /* ---- 入口面板：链接 / 代码 ---- */
+    const linkPane = $('linkPane');
+    const codePane = $('codePane');
+    const codeEl = $('gCode');
+    let entryTab = startTab;
 
-    /* 上传文件当入口 + 预览 */
+    function setTab(tab) {
+      entryTab = tab;
+      linkPane.style.display = tab === 'link' ? '' : 'none';
+      codePane.style.display = tab === 'code' ? '' : 'none';
+      page.querySelectorAll('#entryTabs button').forEach((b) => {
+        b.classList.toggle('on', b.dataset.tab === tab);
+      });
+    }
+
+    page.querySelectorAll('#entryTabs button').forEach((b) => {
+      b.addEventListener('click', () => setTab(b.dataset.tab));
+    });
+
+    /* ---- 外链行 ---- */
+    const rows = () => $('urlRows');
     const entryInput = $('entryFile');
     let pickRow = null;
-    $('urlRows').addEventListener('click', (e) => {
+
+    rows().addEventListener('click', (e) => {
       const row = e.target.closest('[data-url-row]');
       if (!row) return;
       if (e.target.closest('[data-pick]')) {
@@ -1480,8 +1764,24 @@
         entryInput.click();
       } else if (e.target.closest('[data-preview]')) {
         openPreview(row.querySelector('[data-role="url"]').value.trim());
+      } else if (e.target.closest('[data-remove]')) {
+        if (rows().children.length <= 1) return;
+        row.remove();
+        if (!rows().children.length) addRow();
       }
     });
+
+    function addRow() {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = urlRowHTML({ label: '', url: '' });
+      rows().appendChild(wrap.firstElementChild);
+    }
+
+    $('addUrl').addEventListener('click', () => {
+      if (rows().children.length >= 8) return toast('最多 8 个入口', 'err');
+      addRow();
+    });
+
     entryInput.addEventListener('change', async () => {
       const file = entryInput.files && entryInput.files[0];
       if (!file || !pickRow) return;
@@ -1513,17 +1813,51 @@
         entryInput.value = '';
       }
     });
-    });
-    function bindRemove() {
-      page.querySelectorAll('[data-remove]').forEach((btn) => {
-        btn.onclick = () => {
-          const rows = $('urlRows');
-          if (rows.children.length <= 1) return;
-          btn.closest('[data-url-row]').remove();
-        };
-      });
+
+    /* ---- 代码编辑 ---- */
+    function updateCodeInfo() {
+      const val = codeEl.value;
+      const bytes = new Blob([val]).size;
+      $('codeInfo').textContent = val.split('\n').length + ' 行 · ' + (bytes / 1024).toFixed(1) + ' KB / 200 KB';
     }
-    bindRemove();
+
+    if (initCode) codeEl.value = initCode;
+    updateCodeInfo();
+    codeEl.addEventListener('input', updateCodeInfo);
+    codeEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      const start = codeEl.selectionStart;
+      const end = codeEl.selectionEnd;
+      codeEl.value = codeEl.value.slice(0, start) + '  ' + codeEl.value.slice(end);
+      codeEl.selectionStart = codeEl.selectionEnd = start + 2;
+      updateCodeInfo();
+    });
+    codeEl.addEventListener('scroll', () => {}, { passive: true });
+
+    $('codeTpl').addEventListener('change', () => {
+      const key = $('codeTpl').value;
+      if (!key) return;
+      if (codeEl.value.trim() && !confirm('用模板覆盖当前代码？')) { $('codeTpl').value = ''; return; }
+      codeEl.value = CODE_TEMPLATES[key] || '';
+      $('codeTpl').value = '';
+      updateCodeInfo();
+      toast('模板已载入，点「运行预览」看看', 'ok');
+    });
+
+    $('codeRun').addEventListener('click', () => {
+      if (!codeEl.value.trim()) return toast('先写点代码', 'err');
+      openDocPreview(codeEl.value, (titleEl.value || '在线代码') + ' · 预览');
+    });
+
+    $('codeFull').addEventListener('click', () => {
+      if (!codeEl.value.trim()) return toast('先写点代码', 'err');
+      const url = URL.createObjectURL(new Blob([codeEl.value], { type: 'text/html' }));
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
+    });
+
+    setTab(entryTab);
 
     $('cancelBtn').addEventListener('click', () => { location.hash = editing ? '#/me' : '#/home'; });
 
@@ -1535,22 +1869,24 @@
       const status = $('gStatus').value;
       const tagList = $('gTags').value.split(/[\s,，]+/).map((t) => t.trim()).filter(Boolean).slice(0, 6);
       const videoUrl = $('gVideo').value.trim();
-      const urlList = Array.from(page.querySelectorAll('[data-url-row]')).map((row) => ({
+      const code = codeEl.value;
+      const urlList = Array.from(rows().children).map((row) => ({
         label: row.querySelector('[data-role="label"]').value.trim(),
         url: row.querySelector('[data-role="url"]').value.trim()
-      })).filter((u) => u.url);
+      })).filter((u) => u.url && !isInner(u.url));
 
       if (!title) return toast('请填写游戏名', 'err');
       if (!intro) return toast('请填写简介', 'err');
-      if (!urlList.length) return toast('至少填写一个游戏入口', 'err');
+      if (!urlList.length && !code.trim()) return toast('填一个入口网址，或者写点代码', 'err');
       for (const u of urlList) if (!/^https?:\/\/\S+$/i.test(u.url)) return toast('网址需以 http:// 或 https:// 开头', 'err');
+      if (new Blob([code]).size > 200 * 1024) return toast('代码超过 200KB，删一点再发', 'err');
       if (uploading > 0) return toast('截图还在上传，请稍候', 'err');
 
       const btn = $('saveBtn');
       btn.disabled = true;
       btn.textContent = editing ? '保存中…' : '发布中…';
       try {
-        const body = { title, intro, category, status, tags: tagList, videoUrl, urls: urlList, screenshots: shots };
+        const body = { title, intro, category, status, tags: tagList, videoUrl, urls: urlList, screenshots: shots, code };
         const res = editing
           ? await api('/api/games/' + editing.id, { method: 'PUT', body })
           : await api('/api/games', { method: 'POST', body });

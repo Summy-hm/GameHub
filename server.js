@@ -24,6 +24,7 @@ const STATUSES = ['正式版', '试玩版', '开发中', '已停更'];
 const MAX_SCREENSHOTS = 6;
 const MAX_TAGS = 6;
 const MAX_URLS = 8;
+const MAX_CODE_BYTES = 200 * 1024;
 const ARCHIVE_DAYS = 120;          // 超过该天数无更新、无新评分、无新评论 → 归档
 const LINK_RECHECK_MS = 12 * 3600e3; // 单个入口链接的复检间隔
 const PRIOR_SCORE = 4.0;           // 贝叶斯先验分
@@ -67,6 +68,9 @@ function normalizeGame(g) {
       reviewedAt: '',
       pendingSince: 0,
       pendingChanges: [],
+      code: '',
+      codeSize: 0,
+      codeUpdatedAt: '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     },
@@ -89,6 +93,8 @@ function normalizeGame(g) {
   merged.ratings = (merged.ratings || []).filter((r) => r && typeof r.score === 'number');
   merged.comments = (merged.comments || []).filter((c) => c && c.id);
   merged.revisions = merged.revisions || [];
+  merged.code = typeof merged.code === 'string' ? merged.code : '';
+  merged.codeSize = merged.code ? Buffer.byteLength(merged.code) : 0;
   return merged;
 }
 
@@ -456,6 +462,11 @@ async function fetchSiteTitle(url) {
 
 async function ensureTitles(game) {
   await Promise.all((game.urls || []).map(async (item) => {
+    if (isInnerUrl(item.url)) {
+      item.title = `《${game.title}》· 在线试玩`;
+      item.titleAt = now();
+      return;
+    }
     if (item.titleAt && now() - item.titleAt < TITLE_TTL) return;
     const title = await fetchSiteTitle(item.url);
     item.title = title || item.title || '';
@@ -471,6 +482,12 @@ async function probeUrl(item) {
     if (item.failCount >= 2) item.ok = false;
     return wasOk && item.ok === false;
   };
+  if (isInnerUrl(item.url)) {
+    item.ok = true;
+    item.failCount = 0;
+    item.lastCheck = now();
+    return false;
+  }
   try {
     const u = new URL(item.url);
     if (BLOCKED_HOST.test(u.hostname)) return fail();
@@ -502,8 +519,8 @@ async function quickCheckGame(game, opts) {
     let status = 0;
     let error = '';
     try {
-      const u = new URL(item.url);
-      if (BLOCKED_HOST.test(u.hostname)) throw new Error('内网地址不检测');
+      const u = new URL(absUrl(item.url));
+      if (BLOCKED_HOST.test(u.hostname) && !isInnerUrl(item.url)) throw new Error('内网地址不检测');
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 6000);
       const res = await fetch(u.toString(), {
@@ -656,6 +673,15 @@ function readBody(req, limit = 1024 * 512) {
 
 const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt });
 
+/* 站内代码作品的入口：/g/<gameId>，相对路径，渲染时按当前主机打开 */
+const INNER_URL_RE = /^\/g\/[a-f0-9]+$/;
+const isInnerUrl = (u) => INNER_URL_RE.test(String(u || ''));
+function absUrl(u) {
+  const str = String(u || '');
+  if (isInnerUrl(str)) return 'http://127.0.0.1:' + PORT + str;
+  return str;
+}
+
 function isValidUrl(value) {
   try {
     const u = new URL(value);
@@ -709,6 +735,7 @@ function cardGame(game, viewer) {
     archived: !!game.archived,
     broken: isBroken(game),
     reviewStatus: game.reviewStatus || 'approved',
+    hasCode: !!game.code,
     linkCheck: game.linkCheck ? {
       at: game.linkCheck.at, total: game.linkCheck.total,
       okCount: game.linkCheck.okCount, adminAbsent: game.linkCheck.adminAbsent
@@ -772,6 +799,7 @@ function parseGamePayload(body, oldGame) {
   const tags = Array.isArray(body.tags)
     ? body.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, MAX_TAGS)
     : [];
+  const code = typeof body.code === 'string' ? body.code : '';
 
   if (title.length < 1 || title.length > 40) return { error: '游戏名需为 1-40 个字符' };
   if (intro.length < 1 || intro.length > 500) return { error: '简介需为 1-500 个字符' };
@@ -779,6 +807,7 @@ function parseGamePayload(body, oldGame) {
   if (!STATUSES.includes(status)) return { error: '请选择作品状态' };
   if (videoUrl && !isValidUrl(videoUrl)) return { error: '视频链接需以 http:// 或 https:// 开头' };
   if (tags.some((t) => t.length > 10)) return { error: '单个标签不超过 10 个字' };
+  if (Buffer.byteLength(code) > MAX_CODE_BYTES) return { error: '代码太大了，最多 200KB' };
   const banned = BAD_WORDS.find((w) => (title + intro + tags.join('')).includes(w));
   if (banned) return { error: '内容包含不允许的词汇：' + banned };
 
@@ -793,10 +822,10 @@ function parseGamePayload(body, oldGame) {
     const value = String((item && item.url) || '').trim();
     const label = String((item && item.label) || '').trim().slice(0, 20);
     if (!value) continue;
-    if (!isValidUrl(value)) return { error: `网址格式不正确：${value}` };
+    if (!isValidUrl(value) && !isInnerUrl(value)) return { error: `网址格式不正确：${value}` };
     urls.push(Object.assign({ label: label || '链接', url: value, title: '', titleAt: 0, ok: true, failCount: 0, lastCheck: 0, clicks: 0 }, oldTitles[value] || {}));
   }
-  if (!urls.length) return { error: '至少填写一个游戏网址' };
+  if (!urls.length && !code.trim()) return { error: '至少填写一个游戏网址，或者写点代码' };
   if (urls.length > MAX_URLS) return { error: '最多添加 ' + MAX_URLS + ' 个网址' };
 
   const screenshots = rawShots
@@ -808,7 +837,22 @@ function parseGamePayload(body, oldGame) {
     return { error: '截图地址无效，请重新上传' };
   }
 
-  return { value: { title, intro, category, status, tags, videoUrl, urls, screenshots } };
+  return { value: { title, intro, category, status, tags, videoUrl, urls, screenshots, code } };
+}
+
+function withInnerUrl(urls, gameId, code) {
+  const list = (urls || []).slice();
+  const inner = '/g/' + gameId;
+  if (!String(code || '').trim()) return list.filter((u) => !isInnerUrl(u.url));
+  const idx = list.findIndex((u) => isInnerUrl(u.url));
+  const entry = {
+    label: '在线试玩', url: inner, title: '', titleAt: 0,
+    ok: true, failCount: 0, lastCheck: 0,
+    clicks: idx >= 0 ? (list[idx].clicks || 0) : 0
+  };
+  if (idx >= 0) { list[idx] = entry; return list; }
+  list.unshift(entry);
+  return list.slice(0, MAX_URLS);
 }
 
 /* ==================== 业务接口 ==================== */
@@ -1203,12 +1247,16 @@ async function handleApi(req, res, pathname) {
     const v = parsed.value;
 
     const isAdmin = user.role === 'admin';
+    const gameId = uid();
     const game = normalizeGame({
-      id: uid(),
+      id: gameId,
       ownerId: user.id,
       ownerName: user.username,
       title: v.title, intro: v.intro, category: v.category, status: v.status,
-      tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
+      tags: v.tags, videoUrl: v.videoUrl,
+      urls: withInnerUrl(v.urls, gameId, v.code),
+      screenshots: v.screenshots,
+      code: v.code, codeUpdatedAt: v.code.trim() ? nowISO() : '',
       reviewStatus: isAdmin ? 'approved' : 'pending',
       pendingSince: isAdmin ? 0 : now(),
       pendingChanges: isAdmin ? [] : ['新发布'],
@@ -1260,6 +1308,7 @@ async function handleApi(req, res, pathname) {
         ok: true,
         game: Object.assign(cardGame(game, viewer), {
           videoUrl: game.videoUrl,
+          code: isOwner || (viewer && viewer.role === 'admin') ? (game.code || '') : '',
           screenshots: game.screenshots || [],
           urls: game.urls.map((u) => ({
             label: u.label,
@@ -1308,13 +1357,20 @@ async function handleApi(req, res, pathname) {
       if (game.category !== v.category) changed.push('分类');
       if (game.status !== v.status) changed.push('状态');
       if (game.screenshots.join() !== v.screenshots.join()) changed.push('截图');
-      if (game.urls.map((u) => u.url).join() !== v.urls.map((u) => u.url).join()) changed.push('网址');
+      const nextUrls = withInnerUrl(v.urls, game.id, v.code);
+      if (game.urls.map((u) => u.url).join() !== nextUrls.map((u) => u.url).join()) changed.push('网址');
+      if ((game.code || '') !== v.code) changed.push(v.code.trim() ? '游戏代码' : '代码已删除');
+      const codeChanged = (game.code || '') !== v.code;
 
       Object.assign(game, {
         title: v.title, intro: v.intro, category: v.category, status: v.status,
-        tags: v.tags, videoUrl: v.videoUrl, urls: v.urls, screenshots: v.screenshots,
-        archived: false, updatedAt: nowISO()
+        tags: v.tags, videoUrl: v.videoUrl, urls: nextUrls, screenshots: v.screenshots,
+        code: v.code, archived: false, updatedAt: nowISO()
       });
+      if (codeChanged) {
+        game.codeSize = v.code ? Buffer.byteLength(v.code) : 0;
+        game.codeUpdatedAt = v.code.trim() ? nowISO() : '';
+      }
       const isAdmin = viewer.role === 'admin';
       if (changed.length) {
         game.revisions = (game.revisions || []).concat([{ at: nowISO(), changed }]).slice(-20);
@@ -1635,6 +1691,67 @@ function serveFile(res, filePath) {
   });
 }
 
+
+/* ==================== 站内代码作品渲染 ==================== */
+function normalizeCodeDoc(code) {
+  const src = String(code || '');
+  if (/<html[\s>]/i.test(src) || /<!doctype/i.test(src)) return src;
+  return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
+    '<title>游戏</title>\n<style>html,body{margin:0;height:100%;background:#0b0d13;color:#e8eeff;' +
+    'font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}</style>\n</head>\n<body>\n' +
+    src + '\n</body>\n</html>';
+}
+
+/* 用不透明源的 sandbox iframe 装作者代码：能玩，但拿不到站点 cookie / localStorage */
+function renderGameDoc(game) {
+  const doc = normalizeCodeDoc(game.code);
+  const attr = doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  return '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n' +
+    '<title>' + String(game.title || '游戏').replace(/[<>&"]/g, '') + ' · GameHub</title>\n' +
+    '<style>html,body{margin:0;height:100%;background:#05060a;overflow:hidden}' +
+    'iframe{display:block;width:100%;height:100%;border:0;background:#000}</style>\n' +
+    '</head>\n<body>\n' +
+    '<iframe sandbox="allow-scripts allow-pointer-lock allow-forms allow-modals allow-popups allow-downloads allow-popups-to-escape-sandbox" ' +
+    'allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write" ' +
+    'referrerpolicy="no-referrer" srcdoc="' + attr + '"></iframe>\n' +
+    '</body>\n</html>';
+}
+
+function sendHTML(res, status, html) {
+  const body = Buffer.from(html, 'utf8');
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  });
+  res.end(body);
+}
+
+function serveGameDoc(req, res, id) {
+  const game = db.games.find((g) => g.id === id);
+  const viewer = getSessionUser(req);
+  const notFound = () => sendHTML(res, 404,
+    '<!doctype html><meta charset="utf-8"><body style="background:#0b0d13;color:#9aa6c4;' +
+    'font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">' +
+    '这个游戏不存在或已下架</body>');
+  if (!game || game.hidden) return notFound();
+  if (!game.code) return notFound();
+  if (game.reviewStatus && game.reviewStatus !== 'approved') {
+    const okViewer = viewer && (viewer.id === game.ownerId || viewer.role === 'admin');
+    if (!okViewer) {
+      return sendHTML(res, 403,
+        '<!doctype html><meta charset="utf-8"><body style="background:#0b0d13;color:#9aa6c4;' +
+        'font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">' +
+        '这个作品还在审核中，通过后才能玩</body>');
+    }
+  }
+  return sendHTML(res, 200, renderGameDoc(game));
+}
+
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel.startsWith('/p/')) {
@@ -1720,6 +1837,10 @@ const server = http.createServer((req, res) => {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('405 Method Not Allowed');
   }
+
+  const gdoc = pathname.match(/^\/g\/([a-f0-9]+)$/);
+  if (gdoc) return serveGameDoc(req, res, gdoc[1]);
+
   serveStatic(req, res, pathname);
 });
 
