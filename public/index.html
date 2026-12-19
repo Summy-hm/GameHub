@@ -665,6 +665,7 @@
 
 <div id="toast"></div>
 
+<script src="/qr.js"></script>
 <script>
 (function () {
   'use strict';
@@ -687,7 +688,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261219a';
+  const BUILD_TAG = '20261219b';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1701,6 +1702,73 @@
       '</div>';
   }
 
+  function scanCardHTML() {
+    return '<div class="acct-card" id="scanCard">' +
+      '<h3>手机安全中心（扫码）</h3>' +
+      '<p class="sub">生成二维码后用手机扫开，手机会先让你输入一次密码，验证通过才显示这次的一次性验证码；在手机上也能解绑第三方账号、改绑手机号、改昵称简介和改密码。电脑这边看不到验证码。</p>' +
+      '<button class="btn btn-primary" id="scanStart" type="button">生成二维码</button>' +
+      '<div id="scanBox" style="margin-top:12px"></div>' +
+      '<p class="hint" id="scanState"></p>' +
+      '</div>';
+  }
+
+  function bindScanCard() {
+    const btn = $('scanStart');
+    if (!btn) return;
+    let timer = null;
+    let cur = '';
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+
+    function poll() {
+      stop();
+      timer = setInterval(async () => {
+        const el = $('scanState');
+        if (!el) return stop();
+        try {
+          const st = await api('/api/security/scan/status?t=' + encodeURIComponent(cur));
+          if (st.state === 'used') {
+            el.textContent = '✓ 手机已经验证过了，验证码显示在手机上';
+            el.style.color = '#3ddc97';
+            stop();
+          } else if (st.state === 'expired') {
+            el.textContent = '二维码过期了，点上面「生成二维码」重来';
+            el.style.color = '#ff8fa4';
+            stop();
+          }
+        } catch (e) { /* 网络抖动就继续等 */ }
+      }, 3000);
+    }
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      stop();
+      try {
+        const d = await api('/api/security/scan/start', { method: 'POST' });
+        cur = d.t;
+        const box = $('scanBox');
+        if (!box) return;
+        let qr = '';
+        if (window.QRCode && window.QRCode.svg) {
+          qr = window.QRCode.svg(d.url, { width: 260, bg: '#ffffff', fg: '#000000', quiet: 4 });
+        }
+        box.innerHTML =
+          (qr ? '<div style="background:#fff;padding:10px;border-radius:12px;display:inline-block;line-height:0">' + qr + '</div>' : '') +
+          '<p class="hint" style="margin:10px 0 0;word-break:break-all">手机也能直接打开：<a href="' + d.url + '" target="_blank" rel="noopener">' + d.url + '</a></p>';
+        const el = $('scanState');
+        if (el) {
+          el.style.color = '';
+          el.textContent = '二维码 5 分钟内有效，正在等手机那边验证…';
+        }
+        poll();
+      } catch (err) {
+        const el = $('scanState');
+        if (el) { el.style.color = '#ff8fa4'; el.textContent = err.message; }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   function bindAccountCard(me) {
     const card = page.querySelector('.acct-card');
     if (!card) return;
@@ -1826,6 +1894,7 @@
             '<div class="stat" id="statFan"><b>—</b><span>关注者</span></div>' +
           '</div>' +
         '</div>' +
+        scanCardHTML() +
         accountCardHTML(me) +
         '<div class="redeem">' +
           '<div class="redeem-head"><h3>兑换码</h3><span id="codeNext">加载中…</span></div>' +
@@ -1850,6 +1919,7 @@
 
       bindRedeem();
       bindAccountCard(me);
+      bindScanCard();
       const box = $('meBox');
       if (tab === 'favs') {
         const data = await api('/api/games?favorites=1&pageSize=48');

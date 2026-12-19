@@ -45,7 +45,7 @@ function normalizeUser(u) {
     {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
-      phone: '', oauth: {}, avatar: '', hasPassword: true,
+      phone: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '',
       tokens: [], recovery: null
     },
     u
@@ -404,6 +404,51 @@ function sessionCookie(req, token, maxAgeSeconds) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
   const secure = proto === 'https' ? '; Secure' : '';
   return `sid=${token}; HttpOnly; Path=/; SameSite=Lax${secure}; Max-Age=${maxAgeSeconds}`;
+}
+
+/* ==================== 扫码授权辅助 ==================== */
+const SCAN_TTL = 5 * 60e3;
+const SCAN_SESSION_TTL = 10 * 60e3;
+
+function scanCleanup() {
+  const now = Date.now();
+  db.scanTokens = db.scanTokens && typeof db.scanTokens === 'object' ? db.scanTokens : {};
+  for (const k of Object.keys(db.scanTokens)) if (db.scanTokens[k].exp < now) delete db.scanTokens[k];
+  db.scanSessions = db.scanSessions && typeof db.scanSessions === 'object' ? db.scanSessions : {};
+  for (const k of Object.keys(db.scanSessions)) if (db.scanSessions[k].exp < now) delete db.scanSessions[k];
+}
+
+function scanToken(t) {
+  scanCleanup();
+  const tok = db.scanTokens[String(t || '')];
+  if (!tok || tok.used || tok.exp < Date.now()) return null;
+  return tok;
+}
+
+function scanAuth(s) {
+  scanCleanup();
+  const sess = db.scanSessions[String(s || '')];
+  if (!sess || sess.exp < Date.now()) return null;
+  const user = db.users.find((u) => u.id === sess.userId);
+  if (!user) return null;
+  sess.exp = Date.now() + SCAN_SESSION_TTL;
+  return user;
+}
+
+function scanUserView(user) {
+  const maskPhone = user.phone ? user.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') : '';
+  return {
+    username: user.username,
+    name: user.name || '',
+    bio: user.bio || '',
+    avatar: user.avatar || '',
+    phone: maskPhone,
+    hasPhone: !!user.phone,
+    hasPassword: user.hasPassword !== false,
+    oauth: Object.keys(user.oauth || {}),
+    providers: Object.keys(OAUTH || {}),
+    createdAt: user.createdAt
+  };
 }
 
 function getSessionUser(req) {
@@ -1597,6 +1642,107 @@ async function handleApi(req, res, pathname) {
     viewer.phone = phone;
     saveDB();
     return sendJSON(res, 200, { ok: true, phone });
+  }
+
+  /* ==================== 手机安全中心（扫码授权） ==================== */
+  if (pathname === '/api/security/scan/start' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    scanCleanup();
+    const t = crypto.randomBytes(16).toString('hex');
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const exp = Date.now() + SCAN_TTL;
+    db.scanTokens[t] = { userId: viewer.id, code, exp, used: false, createdAt: new Date().toISOString() };
+    saveDB();
+    return sendJSON(res, 200, { ok: true, t, url: siteBase(req) + '/m/security?t=' + t, exp });
+  }
+
+  if (pathname === '/api/security/scan/status' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const u = new URL(req.url, 'http://localhost');
+    const tok = (db.scanTokens || {})[u.searchParams.get('t') || ''];
+    if (!tok || tok.userId !== viewer.id) return sendJSON(res, 200, { ok: true, state: 'expired' });
+    if (tok.used) return sendJSON(res, 200, { ok: true, state: 'used', exp: tok.exp });
+    if (tok.exp < Date.now()) return sendJSON(res, 200, { ok: true, state: 'expired' });
+    return sendJSON(res, 200, { ok: true, state: 'waiting', exp: tok.exp });
+  }
+
+  if (pathname === '/api/security/scan/open' && method === 'POST') {
+    if (!hit('scanopen:' + clientIP(req), 20, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试太频繁，过一会儿再试' });
+    const body = await readBody(req);
+    const tok = scanToken(String(body.t || ''));
+    if (!tok) return sendJSON(res, 410, { ok: false, message: '这个二维码已经过期或用过了，回电脑上重新生成' });
+    const user = db.users.find((u) => u.id === tok.userId);
+    if (!user) return sendJSON(res, 404, { ok: false, message: '账号不存在' });
+    if (user.hasPassword === false) {
+      return sendJSON(res, 400, { ok: false, message: '这个账号还没有密码，先在电脑上设置密码再来' });
+    }
+    if (!verifyPassword(String(body.password || ''), user)) {
+      return sendJSON(res, 401, { ok: false, message: '密码不对' });
+    }
+    tok.used = true;
+    tok.usedAt = new Date().toISOString();
+    const s = crypto.randomBytes(16).toString('hex');
+    db.scanSessions[s] = { userId: user.id, exp: Date.now() + SCAN_SESSION_TTL, token: String(body.t || ''), code: tok.code, codeExp: tok.exp };
+    saveDB();
+    return sendJSON(res, 200, {
+      ok: true, s, code: tok.code, exp: tok.exp,
+      user: scanUserView(user)
+    });
+  }
+
+  if (pathname === '/api/security/scan/state' && method === 'POST') {
+    const body = await readBody(req);
+    const user = scanAuth(body.s);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '验证已过期，请重新输入密码' });
+    const sess = db.scanSessions[String(body.s || '')] || {};
+    return sendJSON(res, 200, { ok: true, user: scanUserView(user), code: sess.code || '', exp: sess.codeExp || 0 });
+  }
+
+  if (pathname === '/api/security/scan/profile' && method === 'POST') {
+    const body = await readBody(req);
+    const user = scanAuth(body.s);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '验证已过期，请重新输入密码' });
+    const name = String(body.name == null ? user.name || '' : body.name).trim();
+    const bio = String(body.bio == null ? user.bio || '' : body.bio).trim();
+    if (name.length > 24) return sendJSON(res, 400, { ok: false, message: '昵称最多 24 个字' });
+    if (bio.length > 200) return sendJSON(res, 400, { ok: false, message: '简介最多 200 个字' });
+    user.name = name;
+    user.bio = bio;
+    saveDB();
+    return sendJSON(res, 200, { ok: true, user: scanUserView(user) });
+  }
+
+  if (pathname === '/api/security/scan/password' && method === 'POST') {
+    const body = await readBody(req);
+    const user = scanAuth(body.s);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '验证已过期，请重新输入密码' });
+    const password = String(body.password || '');
+    if (password.length < 6 || password.length > 64) return sendJSON(res, 400, { ok: false, message: '密码长度需在 6-64 位之间' });
+    const h = hashPassword(password);
+    user.salt = h.salt;
+    user.hash = h.hash;
+    user.hasPassword = true;
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/security/scan/unlink' && method === 'POST') {
+    const body = await readBody(req);
+    const user = scanAuth(body.s);
+    if (!user) return sendJSON(res, 401, { ok: false, message: '验证已过期，请重新输入密码' });
+    const type = String(body.type || '');
+    if (type === 'phone') {
+      if (!user.phone) return sendJSON(res, 400, { ok: false, message: '还没绑定手机号' });
+      user.phone = '';
+      saveDB();
+      return sendJSON(res, 200, { ok: true, user: scanUserView(user) });
+    }
+    if (!user.oauth || !user.oauth[type]) return sendJSON(res, 400, { ok: false, message: '还没绑定' });
+    delete user.oauth[type];
+    saveDB();
+    return sendJSON(res, 200, { ok: true, user: scanUserView(user) });
   }
 
   if (pathname === '/api/account/unlink' && method === 'POST') {
@@ -3850,6 +3996,132 @@ function gitBackend(req, res, pathname) {
   if (!req.readableEnded) req.on('aborted', () => { try { child.kill(); } catch (e) {} });
 }
 
+/* 手机端：扫码打开的安全中心（先验密码，再看验证码、改绑定/资料/密码） */
+function serveScanPage(req, res) {
+  const u = new URL(req.url, 'http://localhost');
+  const t = (u.searchParams.get('t') || '').replace(/[^a-f0-9]/gi, '').slice(0, 64);
+  const base = siteBase(req);
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="zh-CN"><head>',
+    '<meta charset="UTF-8" />',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />',
+    '<meta name="robots" content="noindex,nofollow" />',
+    '<title>手机安全中心 · GameHub</title>',
+    '<style>',
+    ':root{--bg:#080b12;--panel:rgba(255,255,255,.06);--line:rgba(255,255,255,.12);--text:#eef2ff;--muted:#94a0bd;--accent:#7c5cff;--ok:#3ddc97;--danger:#ff5d7a}',
+    '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}',
+    'body{margin:0;background:var(--bg);color:var(--text);font-family:"PingFang SC","Microsoft YaHei",-apple-system,sans-serif;line-height:1.6;padding:18px 14px 40px}',
+    '.wrap{max-width:520px;margin:0 auto}',
+    '.brand{display:flex;align-items:center;gap:10px;margin:6px 0 16px}',
+    '.logo{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,#7c5cff,#22d3ee);font-size:18px}',
+    '.brand b{font-size:16px;letter-spacing:.5px}',
+    '.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}',
+    'h2{font-size:15px;margin:0 0 8px}',
+    'p.sub{color:var(--muted);font-size:13px;margin:0 0 12px}',
+    'label{display:block;font-size:12px;color:var(--muted);margin:10px 0 6px}',
+    'input{width:100%;font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--text)}',
+    'input:focus{outline:2px solid rgba(124,92,255,.45);border-color:transparent}',
+    'button{font-size:15px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--text);width:100%;margin-top:10px}',
+    'button.primary{background:linear-gradient(135deg,#7c5cff,#5b8cff);border:none;font-weight:700}',
+    'button.mini{width:auto;padding:6px 10px;font-size:12px;margin:0}',
+    'button:disabled{opacity:.5}',
+    '.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}',
+    '.row:last-child{border-bottom:none}',
+    '.row .k{font-size:13px}',
+    '.row .v{font-size:12px;color:var(--muted)}',
+    '.code{letter-spacing:.32em;font-size:34px;font-weight:800;text-align:center;padding:14px 0 6px;font-variant-numeric:tabular-nums}',
+    '.code-meta{text-align:center;color:var(--muted);font-size:12px;padding-bottom:6px}',
+    '.tip{font-size:12px;color:var(--muted);margin-top:8px;min-height:16px}',
+    '.err{color:var(--danger)}',
+    '.ok{color:var(--ok)}',
+    '.hide{display:none!important}',
+    '</style></head><body><div class="wrap">',
+    '<div class="brand"><div class="logo">🎮</div><b>GameHub 手机安全中心</b></div>',
+
+    '<div class="card" id="gate">',
+    '<h2>先验证密码</h2>',
+    '<p class="sub">这是电脑上生成的二维码，为了确认是你本人，先输入一次登录密码。</p>',
+    '<label for="pw">登录密码</label>',
+    '<input id="pw" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入密码（明文，方便核对）" />',
+    '<button class="primary" id="go">验证并继续</button>',
+    '<div class="tip" id="gateTip"></div>',
+    '</div>',
+
+    '<div id="panel" class="hide">',
+    '<div class="card">',
+    '<h2>本次验证码</h2>',
+    '<div class="code" id="codeEl">------</div>',
+    '<div class="code-meta" id="codeMeta"></div>',
+    '<div class="tip">验证码只显示在这台手机上，电脑那边看不到。用完或过期就回电脑重新生成。</div>',
+    '</div>',
+
+    '<div class="card">',
+    '<h2>绑定与登录方式</h2>',
+    '<p class="sub">解绑后对应方式不能再登录；都想解绑时请至少留一种。</p>',
+    '<div id="binds"></div>',
+    '</div>',
+
+    '<div class="card">',
+    '<h2>个人信息</h2>',
+    '<label for="pName">昵称（最多 24 字）</label>',
+    '<input id="pName" type="text" maxlength="24" placeholder="例如 ToT_130" />',
+    '<label for="pBio">简介（最多 200 字）</label>',
+    '<input id="pBio" type="text" maxlength="200" placeholder="一句话介绍自己" />',
+    '<button id="saveProfile">保存资料</button>',
+    '<div class="tip" id="profileTip"></div>',
+    '</div>',
+
+    '<div class="card">',
+    '<h2>修改密码</h2>',
+    '<p class="sub">刚才已经验证过原密码，这里直接设新密码。</p>',
+    '<label for="pNew">新密码（6-64 位）</label>',
+    '<input id="pNew" type="text" autocomplete="off" spellcheck="false" placeholder="输入新密码（明文，方便核对）" />',
+    '<label for="pNew2">再输一次</label>',
+    '<input id="pNew2" type="text" autocomplete="off" spellcheck="false" placeholder="再输一次新密码" />',
+    '<button id="savePw">设置新密码</button>',
+    '<div class="tip" id="pwTip"></div>',
+    '</div>',
+    '</div>',
+
+    '<p class="sub" style="text-align:center;margin-top:18px">' + escHTML(base) + '</p>',
+    '</div>',
+    '<script>',
+    'var T=' + JSON.stringify(t) + ';',
+    'var S=sessionStorage.getItem("ghScanS")||"";',
+    'var ME=null,CODE="",EXP=0;',
+    'function $(id){return document.getElementById(id)}',
+    'function tip(el,msg,cls){el.textContent=msg||"";el.className="tip"+(cls?" "+cls:"")}',
+    'function post(url,body){return fetch(url,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.message||("请求失败 "+r.status));return d})})}',
+    'function fmt(ms){var s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}',
+    'function paint(){if(CODE)$("codeEl").textContent=CODE.slice(0,3)+" "+CODE.slice(3);var left=EXP-Date.now();$("codeMeta").textContent=left>0?("验证码还有 "+fmt(left)+" 失效"):"验证码已过期，回电脑重新生成"}',
+    'function renderBinds(u){var names={wechat:"微信",gitee:"Gitee",github:"GitHub"};var rows=[];',
+    'if(u.hasPhone)rows.push(["手机号",u.phone,"phone"]);',
+    'var list=u.providers||Object.keys(names);',
+    'list.forEach(function(p){var bound=(u.oauth||[]).indexOf(p)>=0;rows.push([names[p]||p,bound?"已绑定":"未绑定",bound?p:""])});',
+    'var html="";rows.forEach(function(r){html+=\'<div class="row"><div><div class="k">\'+r[0]+\'</div><div class="v">\'+(r[1]||"")+\'</div></div>\'+(r[2]?\'<button class="mini" data-un="\'+r[2]+\'">解绑</button>\':\'<span class="v">去电脑绑定</span>\')+"</div>"});',
+    '$("binds").innerHTML=html||\'<p class="sub">暂无绑定</p>\';',
+    '$("binds").querySelectorAll("[data-un]").forEach(function(b){b.onclick=function(){var t=b.dataset.un;if(!confirm("解绑后不能用它登录，确定？"))return;b.disabled=true;post("/api/security/scan/unlink",{s:S,type:t}).then(function(d){ME=d.user;renderBinds(ME)}).catch(function(e){alert(e.message);b.disabled=false})}})}',
+    'function show(u,code,exp){ME=u;CODE=code||CODE;EXP=exp||EXP;$("gate").classList.add("hide");$("panel").classList.remove("hide");$("pName").value=u.name||"";$("pBio").value=u.bio||"";renderBinds(u);paint()}',
+    'setInterval(function(){if(!$("panel").classList.contains("hide"))paint()},1000);',
+    '$("go").onclick=function(){var pw=$("pw").value;if(!pw)return tip($("gateTip"),"先输入密码","err");$("go").disabled=true;',
+    'post("/api/security/scan/open",{t:T,password:pw}).then(function(d){S=d.s;sessionStorage.setItem("ghScanS",S);show(d.user,d.code,d.exp);tip($("gateTip"),"")}).catch(function(e){tip($("gateTip"),e.message,"err")}).finally(function(){$("go").disabled=false})};',
+    'if(S){post("/api/security/scan/state",{s:S}).then(function(d){show(d.user,d.code,d.exp)}).catch(function(){sessionStorage.removeItem("ghScanS")})}',
+    '$("saveProfile").onclick=function(){post("/api/security/scan/profile",{s:S,name:$("pName").value,bio:$("pBio").value}).then(function(d){ME=d.user;tip($("profileTip"),"已保存","ok")}).catch(function(e){tip($("profileTip"),e.message,"err")})};',
+    '$("savePw").onclick=function(){var a=$("pNew").value,b=$("pNew2").value;if(a.length<6)return tip($("pwTip"),"密码至少 6 位","err");if(a!==b)return tip($("pwTip"),"两次输入不一样","err");',
+    'post("/api/security/scan/password",{s:S,password:a}).then(function(){$("pNew").value="";$("pNew2").value="";tip($("pwTip"),"密码已修改","ok")}).catch(function(e){tip($("pwTip"),e.message,"err")})};',
+    '<\/script>',
+    '</body></html>'
+  ].join('\n');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  });
+  res.end(html);
+}
+
 /* 返回某个前端页面，并在 <head> 里补 canonical（详情页副本指向 /g/<id>） */
 function servePage(req, res, file, canonical) {
   let html;
@@ -3981,6 +4253,8 @@ const server = http.createServer((req, res) => {
 
   const gdoc = pathname.match(/^\/g\/([A-Za-z0-9_-]+)$/);
   if (gdoc) return serveGameLanding(req, res, gdoc[1]);
+
+  if (pathname === '/m/security') return serveScanPage(req, res);
 
   /* 详情页的干净地址：/play/id/<id>（发布后跳这里） */
   const playDetail = pathname.match(/^\/play\/id\/([A-Za-z0-9_-]+)\/?$/);
