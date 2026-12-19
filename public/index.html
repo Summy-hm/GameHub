@@ -3466,7 +3466,7 @@
         toast(res.pending
           ? (editing ? '已提交更新，等管理员审核通过后生效' : '已提交审核，通过后就会上线')
           : (editing ? '已保存' : '《' + title + '》发布成功'), 'ok');
-        window.location.href = res.pending ? '/index.html#/me' : '/play.html?id=' + res.game.id;
+        window.location.href = res.pending ? '/index.html#/me' : '/play/id/' + encodeURIComponent(res.game.id);
       } catch (err) {
         toast(err.message, 'err');
         btn.disabled = false;

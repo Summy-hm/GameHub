@@ -3850,6 +3850,27 @@ function gitBackend(req, res, pathname) {
   if (!req.readableEnded) req.on('aborted', () => { try { child.kill(); } catch (e) {} });
 }
 
+/* 返回某个前端页面，并在 <head> 里补 canonical（详情页副本指向 /g/<id>） */
+function servePage(req, res, file, canonical) {
+  let html;
+  try {
+    html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
+  } catch (e) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('404 Not Found');
+  }
+  if (canonical) {
+    html = html.replace('</head>', '<link rel="canonical" href="' + escHTML(canonical) + '">\n</head>');
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html, 'utf8'),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  res.end(html);
+}
+
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel.startsWith('/blob/')) {
@@ -3960,6 +3981,14 @@ const server = http.createServer((req, res) => {
 
   const gdoc = pathname.match(/^\/g\/([A-Za-z0-9_-]+)$/);
   if (gdoc) return serveGameLanding(req, res, gdoc[1]);
+
+  /* 详情页的干净地址：/play/id/<id>（发布后跳这里） */
+  const playDetail = pathname.match(/^\/play\/id\/([A-Za-z0-9_-]+)\/?$/);
+  if (playDetail) {
+    const fixed = resolveGameId(playDetail[1]);
+    if (fixed !== playDetail[1]) return movedNotice(res, '/play/id/' + fixed, 301);
+    return servePage(req, res, 'play.html', siteBase(req) + '/g/' + encodeURIComponent(fixed));
+  }
 
   const playDoc = pathname.match(/^\/play\/([A-Za-z0-9_-]+)$/);
   if (playDoc) return serveGameDoc(req, res, playDoc[1]);

@@ -228,7 +228,9 @@
 (function () {
   'use strict';
   const root = document.getElementById('content');
-  const id = new URLSearchParams(location.search).get('id');
+  /* 支持两种地址：/play.html?id=<id> 和更干净的 /play/id/<id> */
+  const id = new URLSearchParams(location.search).get('id') ||
+    ((location.pathname.match(/^\/play\/id\/([^/]+)\/?$/) || [])[1] || '');
   const lightbox = document.getElementById('lightbox');
   const lightboxImg = document.getElementById('lightboxImg');
   let me = null;

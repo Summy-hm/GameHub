@@ -1,6 +1,6 @@
 {
   "name": "gamehub",
-  "version": "2.4.1",
+  "version": "2.4.2",
   "description": "独立游戏发布平台：搜索/标签/状态、收藏关注通知、外链健康检查、作者数据看板",
   "main": "server.js",
   "scripts": {
