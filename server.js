@@ -38,14 +38,14 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} } };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} }, scanTokens: {}, scanSessions: {}, loginTickets: {} };
 
 function normalizeUser(u) {
   const merged = Object.assign(
     {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
-      phone: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '',
+      phone: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
       tokens: [], recovery: null
     },
     u
@@ -410,6 +410,37 @@ function sessionCookie(req, token, maxAgeSeconds) {
 const SCAN_TTL = 5 * 60e3;
 const SCAN_SESSION_TTL = 10 * 60e3;
 
+/* 登录第二步（双因数） */
+const LOGIN_TICKET_TTL = 5 * 60e3;
+
+function twofaCleanup() {
+  const now = Date.now();
+  db.loginTickets = db.loginTickets && typeof db.loginTickets === 'object' ? db.loginTickets : {};
+  for (const k of Object.keys(db.loginTickets)) if (db.loginTickets[k].exp < now) delete db.loginTickets[k];
+}
+
+function loginTicket(t) {
+  twofaCleanup();
+  const tk = db.loginTickets[String(t || '')];
+  if (!tk || tk.used || tk.exp < Date.now()) return null;
+  return tk;
+}
+
+function normRecovery(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function genRecovery() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const pick = (n) => {
+    const arr = crypto.randomBytes(n);
+    let out = '';
+    for (let i = 0; i < n; i++) out += abc[arr[i] % abc.length];
+    return out;
+  };
+  return pick(4) + '-' + pick(4) + '-' + pick(4);
+}
+
 function scanCleanup() {
   const now = Date.now();
   db.scanTokens = db.scanTokens && typeof db.scanTokens === 'object' ? db.scanTokens : {};
@@ -445,6 +476,7 @@ function scanUserView(user) {
     phone: maskPhone,
     hasPhone: !!user.phone,
     hasPassword: user.hasPassword !== false,
+    twofa: !!(user.twofa && user.twofa.enabled),
     oauth: Object.keys(user.oauth || {}),
     providers: Object.keys(OAUTH || {}),
     createdAt: user.createdAt
@@ -1871,9 +1903,110 @@ async function handleApi(req, res, pathname) {
     const password = String(body.password || '');
     const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
     if (!user || !verifyPassword(password, user)) return sendJSON(res, 401, { ok: false, message: '账号名或密码不正确' });
+    if (user.twofa && user.twofa.enabled) {
+      twofaCleanup();
+      const ticket = crypto.randomBytes(16).toString('hex');
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      db.loginTickets[ticket] = { userId: user.id, code, exp: Date.now() + LOGIN_TICKET_TTL, attempts: 0, used: false };
+      saveDB();
+      return sendJSON(res, 200, { ok: true, twofa: true, ticket, methods: { code: true, qr: true, recovery: !!user.twofa.recovery } });
+    }
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
       'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
     });
+  }
+
+  /* ---- 登录第二步：验证码 / 二维码 / 恢复代码 ---- */
+  if (pathname === '/api/login/2fa/qr' && method === 'POST') {
+    const body = await readBody(req);
+    const tk = loginTicket(String(body.ticket || ''));
+    if (!tk) return sendJSON(res, 410, { ok: false, message: '这次登录已经过期，回到登录页重新输密码' });
+    scanCleanup();
+    const t = crypto.randomBytes(16).toString('hex');
+    db.scanTokens[t] = { userId: tk.userId, code: tk.code, exp: Math.min(tk.exp, Date.now() + SCAN_TTL), used: false, loginTicket: String(body.ticket || ''), createdAt: new Date().toISOString() };
+    saveDB();
+    return sendJSON(res, 200, { ok: true, t, url: siteBase(req) + '/m/security?t=' + t, exp: db.scanTokens[t].exp });
+  }
+
+  if (pathname === '/api/login/2fa/qr/state' && method === 'GET') {
+    const u = new URL(req.url, 'http://localhost');
+    const tok = (db.scanTokens || {})[u.searchParams.get('t') || ''];
+    if (!tok || tok.exp < Date.now()) return sendJSON(res, 200, { ok: true, state: 'expired' });
+    if (tok.used) return sendJSON(res, 200, { ok: true, state: 'used' });
+    return sendJSON(res, 200, { ok: true, state: 'waiting' });
+  }
+
+  if (pathname === '/api/login/2fa' && method === 'POST') {
+    if (!hit('2fa:' + clientIP(req), 30, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试太频繁，过一会儿再试' });
+    const body = await readBody(req);
+    const ticket = String(body.ticket || '');
+    const tk = loginTicket(ticket);
+    if (!tk) return sendJSON(res, 410, { ok: false, message: '这次登录已经过期，回到登录页重新输密码' });
+    const user = db.users.find((u) => u.id === tk.userId);
+    if (!user) return sendJSON(res, 404, { ok: false, message: '账号不存在' });
+    tk.attempts = (tk.attempts || 0) + 1;
+    let pass = false;
+    const recovery = String(body.recovery || '').trim();
+    const code = String(body.code || '').replace(/\D/g, '');
+    if (recovery) {
+      pass = !!(user.twofa && user.twofa.recovery && normRecovery(recovery) === normRecovery(user.twofa.recovery));
+    } else if (code.length === 6) {
+      pass = code === tk.code;
+    }
+    if (!pass) {
+      saveDB();
+      if (tk.attempts >= 10) {
+        tk.used = true;
+        saveDB();
+        return sendJSON(res, 429, { ok: false, message: '错太多次，这次登录作废，回登录页重新来' });
+      }
+      return sendJSON(res, 401, { ok: false, message: recovery ? '恢复代码不对' : '验证码不对' });
+    }
+    tk.used = true;
+    user.lastLoginAt = now();
+    saveDB();
+    return sendJSON(res, 200, { ok: true, user: publicUser(user), via: recovery ? 'recovery' : 'code' }, {
+      'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
+    });
+  }
+
+  /* ---- 启用 / 关闭登录验证 ---- */
+  if (pathname === '/api/account/twofa' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    return sendJSON(res, 200, { ok: true, enabled: !!(viewer.twofa && viewer.twofa.enabled), recovery: (viewer.twofa && viewer.twofa.recovery) || '' });
+  }
+
+  if (pathname === '/api/account/twofa/enable' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (viewer.twofa && viewer.twofa.enabled) return sendJSON(res, 200, { ok: true, enabled: true, recovery: viewer.twofa.recovery });
+    const recovery = genRecovery();
+    viewer.twofa = { enabled: true, recovery, createdAt: new Date().toISOString() };
+    saveDB();
+    return sendJSON(res, 200, { ok: true, enabled: true, recovery });
+  }
+
+  if (pathname === '/api/account/twofa/recovery' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    if (!viewer.twofa || !viewer.twofa.enabled) return sendJSON(res, 400, { ok: false, message: '还没启用登录验证' });
+    viewer.twofa.recovery = genRecovery();
+    viewer.twofa.recoveryAt = new Date().toISOString();
+    saveDB();
+    return sendJSON(res, 200, { ok: true, recovery: viewer.twofa.recovery });
+  }
+
+  if (pathname === '/api/account/twofa/disable' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const body = await readBody(req);
+    if (viewer.hasPassword !== false && !verifyPassword(String(body.password || ''), viewer)) {
+      return sendJSON(res, 401, { ok: false, message: '密码不对' });
+    }
+    viewer.twofa = null;
+    saveDB();
+    return sendJSON(res, 200, { ok: true, enabled: false });
   }
 
   if (pathname === '/api/logout' && method === 'POST') {

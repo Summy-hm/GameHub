@@ -554,6 +554,12 @@
     border:1px solid var(--line);background:rgba(255,255,255,.06);color:#dfe6ff}
   .cm-row .acts button.danger{color:#ffb3c1;border-color:rgba(255,93,122,.32)}
   .sub-h{font-size:13px;margin:16px 0 8px;color:#dfe6ff}
+  .form-pane.tf-on .tabs,
+  .form-pane.tf-on .auth-split,
+  .form-pane.tf-on .oauth-row,
+  .form-pane.tf-on .phone-toggle,
+  .form-pane.tf-on .phone-box{display:none!important}
+  #tfMask{padding:16px;align-items:center;justify-content:center}
 
 </style>
 </head>
@@ -588,7 +594,7 @@
         </div>
         <div class="field">
           <label for="password">密码</label>
-          <input id="password" name="password" type="password" maxlength="64" placeholder="至少 6 位" autocomplete="current-password" />
+          <input id="password" name="password" type="text" maxlength="64" placeholder="至少 6 位（明文输入，方便核对）" autocomplete="current-password" />
         </div>
         <div class="field hidden" id="confirmField">
           <label for="confirm">确认密码</label>
@@ -608,6 +614,25 @@
         <button class="btn btn-primary" id="rsSubmit" type="button" style="width:100%;padding:12px">重置密码</button>
         <button class="link-btn" id="rsCancel" type="button">返回登录</button>
       </div>
+      <div class="twofa-box hidden" id="twofaBox">
+        <p class="hint" style="margin:0 0 10px">这个账号启用了登录验证（双因数）：输入手机安全中心里的 6 位验证码，或者用恢复代码。</p>
+        <div class="field">
+          <label for="tfCode">验证码</label>
+          <input id="tfCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字，明文方便核对" autocomplete="one-time-code" />
+        </div>
+        <button class="btn btn-primary" id="tfGo" type="button" style="width:100%;padding:12px">验证并登录</button>
+        <button class="link-btn" id="tfQrBtn" type="button">扫不了手机？点这里显示二维码</button>
+        <div id="tfQrWrap" style="margin:8px 0"></div>
+        <button class="link-btn" id="tfUseRec" type="button">忘记验证码 / 扫不了二维码？用恢复代码</button>
+        <div class="field hidden" id="tfRecField">
+          <label for="tfRec">恢复代码</label>
+          <input id="tfRec" type="text" placeholder="形如 ABCD-EFGH-JKLM" autocomplete="off" spellcheck="false" />
+        </div>
+        <button class="btn btn-ghost hidden" id="tfRecGo" type="button" style="width:100%;padding:12px">用恢复代码登录</button>
+        <button class="link-btn" id="tfBack" type="button">返回重新输入账号密码</button>
+        <div class="form-error" id="tfError"></div>
+      </div>
+
       <div class="switch-tip"><span id="switchText">还没有账号？</span><button id="switchBtn" type="button">立即注册</button></div>
 
       <div class="auth-split"><span>或用其他方式</span></div>
@@ -688,7 +713,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261219b';
+  const BUILD_TAG = '20261219c';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1009,6 +1034,10 @@
     btn.disabled = true;
     try {
       const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body: { username, password } });
+      if (data.twofa) {
+        showTwofa(data.ticket, data.methods || {});
+        return;
+      }
       state.user = data.user;
       $('authForm').reset();
       await enterApp();
@@ -1053,6 +1082,117 @@
         toast(err.message, 'err');
       }
     });
+  }
+
+  /* ---------- 登录第二步（双因数） ---------- */
+  let tfTicket = '';
+  let tfTimer = null;
+
+  function stopTfTimer() { if (tfTimer) { clearInterval(tfTimer); tfTimer = null; } }
+
+  function showTwofa(ticket, methods) {
+    tfTicket = ticket;
+    const box = $('twofaBox');
+    if (!box) return;
+    $('authForm').classList.add('hidden');
+    const resetBox = $('resetBox');
+    if (resetBox) resetBox.classList.add('hidden');
+    const sw = document.querySelector('.switch-tip');
+    if (sw) sw.classList.add('hidden');
+    box.classList.remove('hidden');
+    const pane = box.closest('.form-pane');
+    if (pane) pane.classList.add('tf-on');
+    $('tfCode').value = '';
+    $('tfRec').value = '';
+    $('tfQrWrap').innerHTML = '';
+    $('tfRecField').classList.add('hidden');
+    $('tfRecGo').classList.add('hidden');
+    $('tfError').classList.remove('show');
+    $('tfError').textContent = '';
+    $('tfCode').focus();
+  }
+
+  function hideTwofa() {
+    stopTfTimer();
+    const box = $('twofaBox');
+    if (box) box.classList.add('hidden');
+    $('authForm').classList.remove('hidden');
+    const sw = document.querySelector('.switch-tip');
+    if (sw) sw.classList.remove('hidden');
+    $('password').value = '';
+    $('tfQrWrap').innerHTML = '';
+  }
+
+  if ($('tfGo')) {
+    $('tfGo').addEventListener('click', async () => {
+      const code = $('tfCode').value.replace(/\D/g, '');
+      if (code.length !== 6) return ($('tfError').textContent = '验证码是 6 位数字', $('tfError').classList.add('show'));
+      $('tfGo').disabled = true;
+      try {
+        const d = await api('/api/login/2fa', { method: 'POST', body: { ticket: tfTicket, code } });
+        state.user = d.user;
+        hideTwofa();
+        await enterApp();
+      } catch (err) {
+        $('tfError').textContent = err.message;
+        $('tfError').classList.add('show');
+      } finally {
+        $('tfGo').disabled = false;
+      }
+    });
+
+    $('tfQrBtn').addEventListener('click', async () => {
+      const wrap = $('tfQrWrap');
+      wrap.innerHTML = '<p class="hint">正在生成二维码…</p>';
+      try {
+        const d = await api('/api/login/2fa/qr', { method: 'POST', body: { ticket: tfTicket } });
+        let qr = '';
+        if (window.QRCode && window.QRCode.svg) {
+          qr = window.QRCode.svg(d.url, { width: 220, bg: '#ffffff', fg: '#000000', quiet: 4 });
+        }
+        wrap.innerHTML =
+          (qr ? '<div style="background:#fff;padding:10px;border-radius:12px;display:inline-block;line-height:0">' + qr + '</div>' : '') +
+          '<p class="hint" style="margin:8px 0 0;word-break:break-all">手机扫这个码，输一次密码就能看到验证码；也能直接打开：<a href="' + d.url + '" target="_blank" rel="noopener">' + d.url + '</a></p>' +
+          '<p class="hint" id="tfQrState">二维码 5 分钟内有效…</p>';
+        stopTfTimer();
+        tfTimer = setInterval(async () => {
+          const el = $('tfQrState');
+          if (!el) return stopTfTimer();
+          try {
+            const st = await fetch('/api/login/2fa/qr/state?t=' + encodeURIComponent(d.t || ''), { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
+            if (st.state === 'used') { el.textContent = '✓ 手机上看过验证码了，填到上面即可'; el.style.color = '#3ddc97'; stopTfTimer(); }
+            else if (st.state === 'expired') { el.textContent = '二维码过期了，再点一次显示二维码'; el.style.color = '#ff8fa4'; stopTfTimer(); }
+          } catch (e) { /* ignore */ }
+        }, 3000);
+      } catch (err) {
+        wrap.innerHTML = '<p class="hint" style="color:#ff8fa4">' + esc(err.message) + '</p>';
+      }
+    });
+
+    $('tfUseRec').addEventListener('click', () => {
+      $('tfRecField').classList.remove('hidden');
+      $('tfRecGo').classList.remove('hidden');
+      $('tfRec').focus();
+    });
+
+    $('tfRecGo').addEventListener('click', async () => {
+      const recovery = $('tfRec').value.trim();
+      if (!recovery) return ($('tfError').textContent = '先填恢复代码', $('tfError').classList.add('show'));
+      $('tfRecGo').disabled = true;
+      try {
+        const d = await api('/api/login/2fa', { method: 'POST', body: { ticket: tfTicket, recovery } });
+        state.user = d.user;
+        hideTwofa();
+        await enterApp();
+      } catch (err) {
+        $('tfError').textContent = err.message;
+        $('tfError').classList.add('show');
+      } finally {
+        $('tfRecGo').disabled = false;
+      }
+    });
+
+    $('tfBack').addEventListener('click', () => hideTwofa());
   }
 
   function backToLogin(message) {
@@ -1101,6 +1241,7 @@
     mask = document.createElement('div');
     mask.id = 'wxMask';
     mask.className = 'pv-mask on';
+    mask.style.backdropFilter = 'none';
     mask.innerHTML =
       '<div class="bp-box wx-box">' +
         '<h3>' + (isBind ? '绑定微信' : '微信扫码登录') + '</h3>' +
@@ -1695,10 +1836,14 @@
         '</div>'
       : '';
 
+    const twofaRow = '<div class="acct-row" id="twofaRow"><b>登录验证（验证码）</b>' +
+      '<span class="state" id="twofaState">读取中…</span>' +
+      '<span id="twofaActs"></span></div>';
+
     return '<div class="acct-card">' +
       '<h3>账号与安全</h3>' +
-      '<p class="sub">绑定第三方账号和手机号后，下次可以直接用它们登录。</p>' +
-      phoneRow + pRows + adminCfg +
+      '<p class="sub">绑定第三方账号和手机号后，下次可以直接用它们登录。开启登录验证后，登录还要再填一次手机上的验证码。</p>' +
+      phoneRow + pRows + twofaRow + adminCfg +
       '</div>';
   }
 
@@ -1769,6 +1914,123 @@
     });
   }
 
+  function tfModal(html) {
+    let mask = document.getElementById('tfMask');
+    if (mask) mask.remove();
+    mask = document.createElement('div');
+    mask.id = 'tfMask';
+    mask.className = 'pv-mask on';
+    mask.innerHTML = '<div class="bp-box" style="max-width:460px">' + html + '</div>';
+    document.body.appendChild(mask);
+    return mask;
+  }
+
+  function bindTwofaCard() {
+    const stateEl = $('twofaState');
+    const acts = $('twofaActs');
+    if (!stateEl || !acts) return;
+
+    async function refresh() {
+      try {
+        const d = await api('/api/account/twofa');
+        if (d.enabled) {
+          stateEl.textContent = '已启用（登录要验证码）';
+          stateEl.style.color = '#3ddc97';
+          acts.innerHTML =
+            '<button class="ghost" id="tfShow" type="button">看恢复代码</button> ' +
+            '<button class="ghost" id="tfRegen" type="button">重新生成</button> ' +
+            '<button class="ghost" id="tfOff" type="button">关闭</button>';
+        } else {
+          stateEl.textContent = '未启用';
+          stateEl.style.color = '';
+          acts.innerHTML = '<button id="tfOn" type="button">启用验证码</button>';
+        }
+        bindActions();
+      } catch (err) {
+        stateEl.textContent = err.message;
+      }
+    }
+
+    function recoveryModal(code, title, note) {
+      const mask = tfModal(
+        '<h3>' + title + '</h3>' +
+        '<p class="hint">' + note + '</p>' +
+        '<div style="font-family:ui-monospace,Menlo,monospace;font-size:22px;letter-spacing:.14em;text-align:center;' +
+          'padding:14px;border:1px dashed rgba(255,255,255,.25);border-radius:12px;margin:10px 0;word-break:break-all">' + esc(code) + '</div>' +
+        '<div class="bp-acts"><button class="btn btn-ghost" id="tfCopy" type="button">复制</button>' +
+        '<button class="btn btn-primary" id="tfDone" type="button">我已保存</button></div>'
+      );
+      const copy = mask.querySelector('#tfCopy');
+      copy.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard) await navigator.clipboard.writeText(code);
+          else {
+            const ta = document.createElement('textarea');
+            ta.value = code; document.body.appendChild(ta); ta.select();
+            document.execCommand('copy'); ta.remove();
+          }
+          toast('已复制', 'ok');
+        } catch (e) { toast('复制失败，手动选中吧', 'err'); }
+      });
+      mask.querySelector('#tfDone').addEventListener('click', () => mask.remove());
+    }
+
+    function bindActions() {
+      const on = $('tfOn');
+      if (on) on.addEventListener('click', async () => {
+        on.disabled = true;
+        try {
+          const d = await api('/api/account/twofa/enable', { method: 'POST' });
+          recoveryModal(d.recovery, '验证码已启用，这是你的恢复代码',
+            '以后每次登录都要填手机上的验证码。忘了验证码或扫不了二维码时，用这串恢复代码登录。这串码只显示这一次，请现在保存好；之后可以在「看恢复代码」里再看到。');
+          await refresh();
+        } catch (err) { toast(err.message, 'err'); on.disabled = false; }
+      });
+
+      const show = $('tfShow');
+      if (show) show.addEventListener('click', async () => {
+        try {
+          const d = await api('/api/account/twofa');
+          if (!d.recovery) return toast('没有恢复代码，点「重新生成」', 'err');
+          recoveryModal(d.recovery, '你的恢复代码', '忘验证码或扫不了二维码时，在登录第二步点「用恢复代码」，填这串码。');
+        } catch (err) { toast(err.message, 'err'); }
+      });
+
+      const regen = $('tfRegen');
+      if (regen) regen.addEventListener('click', async () => {
+        if (!confirm('重新生成后，旧恢复代码立刻作废。继续？')) return;
+        try {
+          const d = await api('/api/account/twofa/recovery', { method: 'POST' });
+          recoveryModal(d.recovery, '新的恢复代码', '旧的那串已经作废。请保存新的这串。');
+        } catch (err) { toast(err.message, 'err'); }
+      });
+
+      const off = $('tfOff');
+      if (off) off.addEventListener('click', () => {
+        const mask = tfModal(
+          '<h3>关闭登录验证</h3>' +
+          '<p class="hint">关闭后登录只需要账号密码。要关闭先输入一次密码确认。</p>' +
+          '<div class="field"><label>密码</label><input id="tfOffPw" type="text" autocomplete="off" placeholder="输入密码（明文，方便核对）" /></div>' +
+          '<div class="bp-acts"><button class="btn btn-ghost" id="tfOffCancel" type="button">取消</button>' +
+          '<button class="btn btn-primary" id="tfOffOk" type="button">确认关闭</button></div>'
+        );
+        mask.querySelector('#tfOffCancel').addEventListener('click', () => mask.remove());
+        mask.querySelector('#tfOffOk').addEventListener('click', async () => {
+          const pw = mask.querySelector('#tfOffPw').value;
+          if (!pw) return toast('先输入密码', 'err');
+          try {
+            await api('/api/account/twofa/disable', { method: 'POST', body: { password: pw } });
+            toast('已关闭登录验证', 'ok');
+            mask.remove();
+            await refresh();
+          } catch (err) { toast(err.message, 'err'); }
+        });
+      });
+    }
+
+    refresh();
+  }
+
   function bindAccountCard(me) {
     const card = page.querySelector('.acct-card');
     if (!card) return;
@@ -1802,6 +2064,8 @@
     if (bindPhoneBtn) {
       bindPhoneBtn.addEventListener('click', () => openBindPhone());
     }
+
+    bindTwofaCard();
 
     card.querySelectorAll('[data-cfg]').forEach((rowEl) => {
       const provider = rowEl.dataset.cfg;
