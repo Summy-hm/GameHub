@@ -1434,82 +1434,119 @@ function smtpConfig() {
 
 function smtpSend(cfg, to, subject, body) {
   return new Promise((resolve) => {
-    let finished = false;
     let sock = null;
-    let buf = '';
-    let queue = [];
-    let current = null;
+    let finished = false;
 
-    const finish = (ok, why) => {
+    const finish = (ok, error) => {
       if (finished) return;
       finished = true;
       try { sock && sock.destroy(); } catch (e) {}
-      if (!ok && why) console.error('[smtp]', why);
-      resolve(ok);
+      if (!ok && error) console.error('[smtp]', error);
+      resolve({ ok, error: ok ? '' : String(error || '') });
     };
 
-    const next = () => {
-      if (!queue.length) return;
-      current = queue.shift();
-      try { sock.write(current.cmd); } catch (e) { finish(false, e.message); }
+    let buf = '';
+    let pending = [];
+    let responses = [];
+    let waiter = null;
+
+    const push = (resp) => {
+      if (waiter) { const w = waiter; waiter = null; w.res(resp); }
+      else responses.push(resp);
+    };
+    const fail = (err) => {
+      if (waiter) { const w = waiter; waiter = null; w.rej(err); }
     };
 
-    const onLine = (line) => {
-      const code = line.slice(0, 3);
-      if (line[3] === '-') return;   // 多行响应继续等
-      if (!current) return;
-      const okCodes = current.ok;
-      const ok = okCodes.indexOf(code) >= 0 || okCodes.indexOf('*') >= 0;
-      if (!ok) return finish(false, line);
-      if (current.after) current.after(line);
-      next();
-    };
-
-    const onData = (chunk) => {
-      buf += chunk.toString('utf8');
-      let idx;
-      while ((idx = buf.indexOf('\r\n')) >= 0) {
-        const line = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        onLine(line);
-      }
-    };
-
-    const start = () => {
-      queue = [
-        { cmd: 'EHLO gamehub\r\n', ok: ['250'] },
-        { cmd: 'AUTH LOGIN\r\n', ok: ['334'] },
-        { cmd: Buffer.from(cfg.user).toString('base64') + '\r\n', ok: ['334'] },
-        { cmd: Buffer.from(cfg.pass).toString('base64') + '\r\n', ok: ['235'] },
-        { cmd: 'MAIL FROM:<' + cfg.from + '>\r\n', ok: ['250'] },
-        { cmd: 'RCPT TO:<' + to + '>\r\n', ok: ['250', '251'] },
-        { cmd: 'DATA\r\n', ok: ['354'] }
-      ];
-      queue.push({
-        cmd: 'From: ' + cfg.from + '\r\nTo: ' + to + '\r\nSubject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=\r\n' +
-             'MIME-Version: 1.0\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n' +
-             Buffer.from(body, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n') + '\r\n.\r\n',
-        ok: ['250']
+    const attach = (s) => {
+      s.setEncoding('utf8');
+      s.on('data', (chunk) => {
+        buf += chunk;
+        let i;
+        while ((i = buf.indexOf('\r\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          if (!/^\d{3}/.test(line)) continue;
+          pending.push(line);
+          if (line[3] === '-') continue;          // 多行响应还没结束
+          const resp = { code: line.slice(0, 3), text: pending.join(' / ') };
+          pending = [];
+          push(resp);
+        }
       });
-      queue.push({ cmd: 'QUIT\r\n', ok: ['221', '*'], after: () => finish(true) });
-      // 先等服务器 220 问候，再开始发命令
-      current = { cmd: '', ok: ['220'], after: () => next() };
+      s.on('error', (e) => fail(new Error('连接出错：' + e.message)));
+      s.on('close', () => fail(new Error('连接被服务器关闭')));
+      s.setTimeout(15000, () => fail(new Error('SMTP 响应超时，检查主机和端口')));
     };
 
-    try {
-      sock = cfg.secure
-        ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host })
-        : net.connect({ host: cfg.host, port: cfg.port });
-      sock.setEncoding('utf8');
-      sock.setTimeout(12000, () => finish(false, 'timeout'));
-      sock.on('data', onData);
-      sock.on('error', (e) => finish(false, e.message));
-      sock.on('close', () => finish(false, 'closed'));
-      if (cfg.secure) sock.on('secureConnect', () => start());
-      else sock.on('connect', () => start());
-    } catch (e) {
-      finish(false, e.message);
-    }
+    const next = () => new Promise((res, rej) => {
+      if (responses.length) return res(responses.shift());
+      waiter = { res, rej };
+    });
+
+    const send = (text) => { try { sock.write(text); } catch (e) { fail(new Error(e.message)); } };
+    const expect = async (codes, label) => {
+      const r = await next();
+      if (codes.indexOf(r.code) < 0) throw new Error(label + ' 被拒（' + r.code + '）：' + r.text);
+      return r;
+    };
+
+    (async () => {
+      try {
+        if (cfg.secure) {
+          sock = tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host });
+          attach(sock);
+          await new Promise((res, rej) => { sock.once('secureConnect', res); sock.once('error', rej); });
+        } else {
+          sock = net.connect({ host: cfg.host, port: cfg.port });
+          attach(sock);
+          await new Promise((res, rej) => { sock.once('connect', res); sock.once('error', rej); });
+        }
+        await expect(['220'], '服务器问候');
+        send('EHLO gamehub\r\n');
+        await expect(['250'], 'EHLO');
+
+        if (!cfg.secure) {
+          send('STARTTLS\r\n');
+          await expect(['220'], 'STARTTLS');
+          const plain = sock;
+          plain.removeAllListeners('data');
+          sock = tls.connect({ socket: plain, servername: cfg.host });
+          attach(sock);
+          await new Promise((res, rej) => { sock.once('secureConnect', res); sock.once('error', rej); });
+          send('EHLO gamehub\r\n');
+          await expect(['250'], 'EHLO(TLS)');
+        }
+
+        send('AUTH LOGIN\r\n');
+        await expect(['334'], 'AUTH LOGIN');
+        send(Buffer.from(cfg.user).toString('base64') + '\r\n');
+        await expect(['334'], '账号');
+        send(Buffer.from(cfg.pass).toString('base64') + '\r\n');
+        const auth = await next();
+        if (auth.code !== '235') {
+          throw new Error('登录被拒（' + auth.code + '），多半是授权码不对或该邮箱没开 SMTP：' + auth.text);
+        }
+
+        send('MAIL FROM:<' + cfg.from + '>\r\n');
+        await expect(['250'], 'MAIL FROM');
+        send('RCPT TO:<' + to + '>\r\n');
+        await expect(['250', '251'], 'RCPT TO');
+        send('DATA\r\n');
+        await expect(['354'], 'DATA');
+
+        const b64 = Buffer.from(body, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+        send('From: ' + cfg.from + '\r\nTo: ' + to + '\r\nSubject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=\r\n' +
+          'MIME-Version: 1.0\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n' +
+          b64 + '\r\n.\r\n');
+        await expect(['250'], '投递');
+
+        try { sock.write('QUIT\r\n'); } catch (e) {}
+        finish(true);
+      } catch (e) {
+        finish(false, e.message);
+      }
+    })();
   });
 }
 
@@ -1537,8 +1574,8 @@ async function sendEmailCode(email, code, purpose) {
     (purpose === 'register' ? '用于注册账号。' : purpose === 'bind' ? '用于绑定邮箱。' : '用于邮箱登录。') +
     '\n如果不是你本人操作，忽略这封邮件即可。';
   if (!cfg.ready) return { sent: false, dev: true };
-  const ok = await smtpSend(cfg, email, subject, body);
-  return { sent: ok, dev: !ok };
+  const r = await smtpSend(cfg, email, subject, body);
+  return { sent: r.ok, dev: false, error: r.error };
 }
 
 const PHONE_CODES = new Map();  // phone -> { code, exp, username, tries }
@@ -2022,6 +2059,64 @@ async function handleApi(req, res, pathname) {
     return sendJSON(res, 200, { ok: true, ready: !!(db.settings.oauth[provider].clientId && db.settings.oauth[provider].clientSecret) });
   }
 
+  /* ---- 管理员：邮箱服务（SMTP）配置 ---- */
+  if (pathname === '/api/admin/smtp' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const st = (db.settings && db.settings.smtp) || {};
+    const cfg = smtpConfig();
+    return sendJSON(res, 200, {
+      ok: true, host: cfg.host, port: cfg.port, user: cfg.user, from: cfg.from, secure: cfg.secure,
+      hasPass: !!cfg.pass, ready: cfg.ready,
+      source: st.host ? 'db' : (process.env.SMTP_HOST ? 'env' : ''),
+      updatedAt: st.updatedAt || ''
+    });
+  }
+
+  if (pathname === '/api/admin/smtp' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    db.settings = db.settings || {};
+    if (body.clear) {
+      delete db.settings.smtp;
+      saveDB();
+      const c0 = smtpConfig();
+      return sendJSON(res, 200, { ok: true, cleared: true, ready: c0.ready });
+    }
+    const prev = db.settings.smtp || {};
+    const host = String(body.host || '').trim() || prev.host || '';
+    const port = Number(body.port || prev.port || 465) || 465;
+    const user = String(body.user || '').trim() || prev.user || '';
+    const pass = String(body.pass || '') || prev.pass || '';
+    const from = String(body.from || '').trim() || prev.from || user;
+    if (port !== 465 && port !== 587 && port !== 25 && port !== 994) {
+      return sendJSON(res, 400, { ok: false, message: '端口一般填 465（SSL）或 587（STARTTLS）' });
+    }
+    db.settings.smtp = { host, port, user, pass, from, secure: port !== 587, updatedAt: nowISO() };
+    saveDB();
+    const cfg = smtpConfig();
+    return sendJSON(res, 200, {
+      ok: true, ready: cfg.ready, host: cfg.host, port: cfg.port, user: cfg.user,
+      from: cfg.from, hasPass: !!cfg.pass, secure: cfg.secure
+    });
+  }
+
+  if (pathname === '/api/admin/smtp/test' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    if (!hit('smtptest:' + viewer.id, 10, 600e3)) return sendJSON(res, 429, { ok: false, message: '试太多次了，歇一会' });
+    const cfg = smtpConfig();
+    if (!cfg.ready) return sendJSON(res, 400, { ok: false, message: '主机和发信账号还没填，先保存配置' });
+    const body = await readBody(req);
+    const to = normEmail(body.to) || normEmail(viewer.email);
+    if (!EMAIL_RE.test(to)) return sendJSON(res, 400, { ok: false, message: '收件邮箱格式不对，填一个再发' });
+    const r = await smtpSend(cfg, to, 'GameHub 邮件测试',
+      '这是一封测试邮件。收到它说明 GameHub 的邮箱服务已经配好，注册 / 登录 / 换绑的验证码会真发到邮箱里。');
+    if (!r.ok) return sendJSON(res, 502, { ok: false, message: '发送失败：' + (r.error || '未知原因') });
+    return sendJSON(res, 200, { ok: true, message: '测试邮件已发到 ' + maskEmail(to) + '，去收件箱看看' });
+  }
+
   /* ---- 邮箱验证码 ---- */
   if (pathname === '/api/email/code' && method === 'POST') {
     if (!hit('email:' + clientIP(req), 8, 600e3)) return sendJSON(res, 429, { ok: false, message: '获取太频繁，等几分钟再试' });
@@ -2043,6 +2138,13 @@ async function handleApi(req, res, pathname) {
     const r = await sendEmailCode(email, code, purpose);
     if (r.sent) {
       return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' });
+    }
+    if (!r.dev) {
+      EMAIL_CODES.delete(email);
+      return sendJSON(res, 502, {
+        ok: false,
+        message: '验证码邮件没发出去：' + (r.error || 'SMTP 拒收') + '。稍后再试，或让站长在「账号与安全 → 邮箱服务」里检查配置'
+      });
     }
     return sendJSON(res, 200, {
       ok: true, sent: false, dev: true, code,

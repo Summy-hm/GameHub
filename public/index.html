@@ -735,7 +735,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261220c';
+  const BUILD_TAG = '20261220d';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1909,6 +1909,7 @@
               '<input type="text" data-role="secret" autocomplete="off" spellcheck="false" placeholder="' + secWord + '（留空表示不修改，明文方便核对）" />' +
               '<button class="mini" data-save type="button">保存</button></div>';
           }).join('') +
+          '<div id="smtpBox" style="margin-top:14px"></div>' +
         '</div>'
       : '';
 
@@ -2147,6 +2148,7 @@
     }
 
     bindTwofaCard();
+    bindSmtpCard();
 
     card.querySelectorAll('[data-cfg]').forEach((rowEl) => {
       const provider = rowEl.dataset.cfg;
@@ -2169,6 +2171,102 @@
           btn.disabled = false;
         }
       });
+    });
+  }
+
+  function bindSmtpCard() {
+    const box = $('smtpBox');
+    if (!box) return;
+    const labelStyle = 'display:block;font-size:12px;opacity:.7;margin-bottom:4px';
+    const inputStyle = 'width:100%';
+    box.innerHTML = '<p class="cfg-tip">读取邮箱服务配置…</p>';
+    api('/api/admin/smtp').then((d) => {
+      box.innerHTML =
+        '<h4 style="margin:0 0 6px;font-size:14px">邮箱服务（SMTP）</h4>' +
+        '<p class="cfg-tip">注册、登录、换绑的邮箱验证码靠它发出去。没配置时验证码直接回显在页面上；配置好就真发邮件。<br>' +
+        '主机按域名对应：163.com → <b>smtp.163.com</b>，139.com → <b>smtp.139.com</b>，qq.com → <b>smtp.qq.com</b>，outlook.com → <b>smtp.outlook.com</b>，端口统一 465。<br>' +
+        '163 / 139 在网页版「设置 → POP3/SMTP/IMAP」开启 SMTP 后会给一串<b>授权码</b>，填在下面「授权码」里（不是登录密码）。</p>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0">' +
+          '<div><label style="' + labelStyle + '">主机</label><input id="smtpHost" type="text" style="' + inputStyle + '" value="' + esc(d.host || '') + '" placeholder="smtp.163.com" /></div>' +
+          '<div><label style="' + labelStyle + '">端口</label><input id="smtpPort" type="text" style="' + inputStyle + '" value="' + esc(String(d.port || 465)) + '" placeholder="465" /></div>' +
+          '<div><label style="' + labelStyle + '">发信账号</label><input id="smtpUser" type="text" style="' + inputStyle + '" value="' + esc(d.user || '') + '" placeholder="myMailbox@163.com" /></div>' +
+          '<div><label style="' + labelStyle + '">授权码</label><input id="smtpPass" type="text" autocomplete="off" spellcheck="false" style="' + inputStyle + '" placeholder="' + (d.hasPass ? '已保存，留空表示不改' : '邮箱授权码（明文，方便核对）') + '" /></div>' +
+          '<div><label style="' + labelStyle + '">发件人</label><input id="smtpFrom" type="text" style="' + inputStyle + '" value="' + esc(d.from || '') + '" placeholder="留空就用发信账号" /></div>' +
+          '<div><label style="' + labelStyle + '">测试收件邮箱</label><input id="smtpTestTo" type="text" style="' + inputStyle + '" placeholder="留空发给自己" /></div>' +
+        '</div>' +
+        '<p class="hint" id="smtpState">' +
+          (d.ready ? '已配置，验证码会真发邮件' : '还没配置，验证码目前直接回显在页面上') +
+          (d.source === 'env' ? '（当前值来自环境变量）' : '') + '</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="mini" id="smtpSave" type="button">保存配置</button>' +
+          '<button class="mini" id="smtpTest" type="button">发送测试邮件</button>' +
+          '<button class="mini ghost" id="smtpClear" type="button">清空配置</button>' +
+        '</div>';
+
+      const hostFor = (email) => {
+        const dom = String(email || '').split('@')[1];
+        if (!dom) return '';
+        const d = dom.trim().toLowerCase();
+        const map = { '163.com': 'smtp.163.com', '139.com': 'smtp.139.com', 'qq.com': 'smtp.qq.com', 'outlook.com': 'smtp.outlook.com' };
+        return map[d] || ('smtp.' + d);
+      };
+      const userEl = $('smtpUser');
+      const hostEl = $('smtpHost');
+      const fromEl = $('smtpFrom');
+      if (userEl) userEl.addEventListener('input', () => {
+        const host = hostFor(userEl.value);
+        if (!host) return;
+        if (!hostEl.value.trim() || hostEl.dataset.auto === '1') { hostEl.value = host; hostEl.dataset.auto = '1'; }
+        if (!fromEl.value.trim() || fromEl.dataset.auto === '1') { fromEl.value = userEl.value.trim(); fromEl.dataset.auto = '1'; }
+      });
+      if (hostEl) hostEl.addEventListener('input', () => { hostEl.dataset.auto = '0'; });
+      if (fromEl) fromEl.addEventListener('input', () => { fromEl.dataset.auto = '0'; });
+
+      $('smtpSave').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const d2 = await api('/api/admin/smtp', {
+            method: 'POST',
+            body: {
+              host: $('smtpHost').value.trim(),
+              port: $('smtpPort').value.trim(),
+              user: $('smtpUser').value.trim(),
+              pass: $('smtpPass').value,
+              from: $('smtpFrom').value.trim()
+            }
+          });
+          toast(d2.ready ? '已保存，验证码现在会真发邮件' : '已保存，但还缺发信账号或主机', d2.ready ? 'ok' : 'err');
+          $('smtpState').textContent = d2.ready ? '已配置，验证码会真发邮件' : '还没配置完整，验证码仍直接回显';
+        } catch (err) { toast(err.message, 'err'); }
+        finally { btn.disabled = false; }
+      });
+
+      $('smtpTest').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = '发送中…';
+        try {
+          const d2 = await api('/api/admin/smtp/test', { method: 'POST', body: { to: $('smtpTestTo').value.trim() } });
+          toast(d2.message, 'ok');
+        } catch (err) {
+          toast(err.message, 'err');
+        } finally { btn.disabled = false; btn.textContent = '发送测试邮件'; }
+      });
+
+      $('smtpClear').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          await api('/api/admin/smtp', { method: 'POST', body: { clear: true } });
+          toast('已清空，验证码回到直接回显', 'ok');
+          $('smtpHost').value = ''; $('smtpUser').value = ''; $('smtpPass').value = ''; $('smtpFrom').value = '';
+          $('smtpState').textContent = '还没配置，验证码目前直接回显在页面上';
+        } catch (err) { toast(err.message, 'err'); }
+        finally { btn.disabled = false; }
+      });
+    }).catch((err) => {
+      box.innerHTML = '<p class="hint">邮箱服务配置读取失败：' + esc(err.message) + '</p>';
     });
   }
 
