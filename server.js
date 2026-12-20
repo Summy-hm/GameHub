@@ -1570,19 +1570,26 @@ function finishLoginFor(user, req, res) {
 /* 把 SMTP 的原始报错翻成人话，前端直接显示 */
 function smtpFriendly(raw) {
   const e = String(raw || '');
-  if (/exceed limit|too many|rate|452|552|421|451/i.test(e)) return '发信太频繁，邮箱服务商在限流（139/163 常见是一分钟一封），等一分钟再试';
-  if (/535|550|551|authentication|no permission|auth/i.test(e)) return '邮箱授权码不对，或这个邮箱还没开启 SMTP 服务';
+  if (/rejected score|spam|DT:SPM/i.test(e)) return '邮件被判定为垃圾邮件退回了，等一两分钟再试（新发信账号常见）';
+  if (/exceed limit|too many|frequent|rate|454|452|552|421|451/i.test(e)) return '发信太频繁，邮箱服务商在限流（139/163 常见是一分钟一封），等一分钟再试';
+  if (/535|550|551|no permission|authentication failed/i.test(e)) return '邮箱授权码不对，或这个邮箱还没开启 SMTP 服务';
   if (/timeout|timed out|超时/i.test(e)) return '连不上邮件服务器，检查主机和端口（465）';
   if (/getaddrinfo|ENOTFOUND|ECONNREFUSED/i.test(e)) return '主机地址填错了，或者网络到不了这个邮件服务器';
-  return e || '未知原因';
+  return e || '邮件服务器没给出原因（多半是限流或反垃圾拦截），等一分钟再试';
 }
 
 async function sendEmailCode(email, code, purpose) {
   const cfg = smtpConfig();
-  const subject = 'GameHub 邮箱验证码 ' + code;
-  const body = '你的 GameHub 验证码是 ' + code + '，5 分钟内有效。\n' +
-    (purpose === 'register' ? '用于注册账号。' : purpose === 'bind' ? '用于绑定邮箱。' : '用于邮箱登录。') +
-    '\n如果不是你本人操作，忽略这封邮件即可。';
+  const subject = 'GameHub 账号验证码（5 分钟内有效）';
+  const body =
+    '你好，\n\n' +
+    '你在 GameHub（独立游戏发布平台）' +
+    (purpose === 'register' ? '注册账号' : purpose === 'bind' ? '绑定邮箱' : '用邮箱登录') +
+    '，本次验证码是：\n\n' +
+    '    ' + code + '\n\n' +
+    '验证码 5 分钟内有效，只能使用一次。\n' +
+    '如果不是你本人操作，说明有人填错了邮箱，直接忽略这封邮件即可，你的邮箱不会被使用。\n\n' +
+    'GameHub';
   if (!cfg.ready) return { sent: false, dev: true };
   const r = await smtpSend(cfg, email, subject, body);
   return { sent: r.ok, dev: false, error: r.error };
@@ -2143,8 +2150,15 @@ async function handleApi(req, res, pathname) {
       if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
       if (owner && owner.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经绑定到别的账号了' });
     }
+    const prev = EMAIL_CODES.get(email);
+    if (prev && prev.sentAt && now() - prev.sentAt < 55000) {
+      return sendJSON(res, 429, {
+        ok: false,
+        message: '刚发过一封，还没到一分钟，先看看收件箱（也可能在垃圾邮件里）；邮箱服务商限制一分钟只能发一封'
+      });
+    }
     const code = String(crypto.randomInt(100000, 1000000));
-    EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : '' });
+    EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : '', sentAt: now() });
     const r = await sendEmailCode(email, code, purpose);
     if (r.sent) {
       return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' });
