@@ -1567,6 +1567,16 @@ function finishLoginFor(user, req, res) {
   });
 }
 
+/* 把 SMTP 的原始报错翻成人话，前端直接显示 */
+function smtpFriendly(raw) {
+  const e = String(raw || '');
+  if (/exceed limit|too many|rate|452|552|421|451/i.test(e)) return '发信太频繁，邮箱服务商在限流（139/163 常见是一分钟一封），等一分钟再试';
+  if (/535|550|551|authentication|no permission|auth/i.test(e)) return '邮箱授权码不对，或这个邮箱还没开启 SMTP 服务';
+  if (/timeout|timed out|超时/i.test(e)) return '连不上邮件服务器，检查主机和端口（465）';
+  if (/getaddrinfo|ENOTFOUND|ECONNREFUSED/i.test(e)) return '主机地址填错了，或者网络到不了这个邮件服务器';
+  return e || '未知原因';
+}
+
 async function sendEmailCode(email, code, purpose) {
   const cfg = smtpConfig();
   const subject = 'GameHub 邮箱验证码 ' + code;
@@ -2113,7 +2123,7 @@ async function handleApi(req, res, pathname) {
     if (!EMAIL_RE.test(to)) return sendJSON(res, 400, { ok: false, message: '收件邮箱格式不对，填一个再发' });
     const r = await smtpSend(cfg, to, 'GameHub 邮件测试',
       '这是一封测试邮件。收到它说明 GameHub 的邮箱服务已经配好，注册 / 登录 / 换绑的验证码会真发到邮箱里。');
-    if (!r.ok) return sendJSON(res, 502, { ok: false, message: '发送失败：' + (r.error || '未知原因') });
+    if (!r.ok) return sendJSON(res, 502, { ok: false, message: '发送失败：' + smtpFriendly(r.error) });
     return sendJSON(res, 200, { ok: true, message: '测试邮件已发到 ' + maskEmail(to) + '，去收件箱看看' });
   }
 
@@ -2143,7 +2153,7 @@ async function handleApi(req, res, pathname) {
       EMAIL_CODES.delete(email);
       return sendJSON(res, 502, {
         ok: false,
-        message: '验证码邮件没发出去：' + (r.error || 'SMTP 拒收') + '。稍后再试，或让站长在「账号与安全 → 邮箱服务」里检查配置'
+        message: '验证码邮件没发出去：' + smtpFriendly(r.error) + '。稍后再试，或让站长在「账号与安全 → 邮箱服务」里检查配置'
       });
     }
     return sendJSON(res, 200, {
