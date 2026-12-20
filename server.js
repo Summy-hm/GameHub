@@ -48,7 +48,7 @@ function normalizeUser(u) {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
       phone: '', phoneVerified: false, email: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
-      tokens: [], recovery: null
+      tokens: [], recovery: null, regCode: ''
     },
     u
   );
@@ -1684,14 +1684,11 @@ async function handleApi(req, res, pathname) {
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       return sendJSON(res, 409, { ok: false, message: '该账号名已被注册' });
     }
-    /* 授权码：一码一人，用掉就绑定这个账号 */
+    /* 服务授权码：内容随意，只要求填。真正的门是邮箱验证码——码收到才算通过 */
     const needCode = regRequireCode();
-    let usedRegCode = null;
-    if (needCode) {
-      const rc = findRegCode(body.regCode);
-      if (!rc) return sendJSON(res, 400, { ok: false, message: '授权码不对，检查一下是不是抄错了（连字符可以不管）' });
-      if (rc.usedBy) return sendJSON(res, 409, { ok: false, message: '这个授权码已经给 ' + (rc.usedByName || '别人') + ' 用过了，一个码只能注册一个账号' });
-      usedRegCode = rc;
+    const codeText = String(body.regCode || '').trim();
+    if (needCode && !normRegCode(codeText)) {
+      return sendJSON(res, 400, { ok: false, message: '填一下注册邮箱后的服务授权码' });
     }
     /* 邮箱：格式 + 白名单 + 未被占用 + 验证码 */
     if (!EMAIL_RE.test(email)) return sendJSON(res, 400, { ok: false, message: '邮箱格式不对' });
@@ -1726,11 +1723,7 @@ async function handleApi(req, res, pathname) {
     });
     ensureCodes(user);
     db.users.push(user);
-    if (usedRegCode) {
-      usedRegCode.usedBy = user.id;
-      usedRegCode.usedByName = user.username;
-      usedRegCode.usedAt = nowISO();
-    }
+    if (codeText) { user.regCode = codeText; user.regCodeAt = nowISO(); }
     saveDB();
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
       'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
@@ -2137,8 +2130,10 @@ async function handleApi(req, res, pathname) {
     const list = db.regCodes.map((r) => ({
       code: r.code, usedBy: r.usedBy || '', usedByName: r.usedByName || '', usedAt: r.usedAt || '', createdAt: r.createdAt || ''
     }));
+    const filled = db.users.filter((u) => u.regCode).map((u) => ({ username: u.username, regCode: u.regCode, at: u.regCodeAt || u.createdAt || '' }));
     return sendJSON(res, 200, {
       ok: true, requireCode: regRequireCode(), total: list.length,
+      filled,
       unused: list.filter((r) => !r.usedBy).length,
       codes: list.slice().sort((a, b) => (a.usedBy ? 1 : 0) - (b.usedBy ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)))
     });

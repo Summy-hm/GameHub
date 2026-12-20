@@ -601,8 +601,8 @@
           <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
         </div>
         <div class="field hidden" data-reg id="regCodeField">
-          <label for="regCode">授权码</label>
-          <input id="regCode" type="text" maxlength="20" placeholder="站长发的授权码，注册后归属你这个账号" autocomplete="off" />
+          <label for="regCode">服务授权码</label>
+          <input id="regCode" type="text" maxlength="64" placeholder="注册邮箱后的服务授权码" autocomplete="off" />
         </div>
         <div class="field hidden" data-reg id="regEmailField">
           <label for="regEmail">邮箱</label>
@@ -739,7 +739,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261220h';
+  const BUILD_TAG = '20261220i';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1110,7 +1110,7 @@
         const regCodeEl = $('regCode');
         const regCode = regCodeEl ? regCodeEl.value.trim() : '';
         if (regCodeEl && !$('regCodeField').classList.contains('hidden') && !regCode) {
-          return (errBox.textContent = '填一下站长给你的授权码', errBox.classList.add('show'));
+          return (errBox.textContent = '填一下注册邮箱后的服务授权码', errBox.classList.add('show'));
         }
         if (!email) return (errBox.textContent = '注册要填邮箱', errBox.classList.add('show'));
         if (emailCode.length !== 6) return (errBox.textContent = '填邮箱收到的 6 位验证码', errBox.classList.add('show'));
@@ -2296,9 +2296,13 @@
       const unused = (d.codes || []).filter((c) => !c.usedBy);
       const used = (d.codes || []).filter((c) => c.usedBy);
       box.innerHTML =
-        '<h4 style="margin:0 0 6px;font-size:14px">注册授权码（一码一人）</h4>' +
-        '<p class="cfg-tip">开启后注册必须填一个没用过的授权码，注册成功这个码就归那个账号，一个码只能注册一个人；关掉就是谁都能注册。<br>当前：<b>' +
-          (d.requireCode ? '需要授权码' : '不需要授权码') + '</b>　共 ' + d.total + ' 个，未用 <b>' + d.unused + '</b> 个。</p>' +
+        '<h4 style="margin:0 0 6px;font-size:14px">服务授权码（注册页那个框）</h4>' +
+        '<p class="cfg-tip">开启后注册必须填这个框，但内容随意、不做校验：真正的门是邮箱验证码——邮箱不对就收不到码，注册自然过不去。<br>当前：<b>' +
+          (d.requireCode ? '注册要填服务授权码' : '注册不需要填') + '</b>　入库发放的有 ' + d.total + ' 个，已用 <b>' +
+          (d.total - d.unused) + '</b> 个（发不发都不影响注册）。</p>' +
+        (d.filled && d.filled.length
+          ? '<p class="hint" style="margin:4px 0 8px">最近账号填的：' + d.filled.slice(-8).reverse().map((f) => esc(f.username) + ' → ' + esc(f.regCode)).join('，') + '</p>'
+          : '') +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center">' +
           '<input id="rcCount" type="text" style="width:64px" value="5" />' +
           '<button class="mini" id="rcGen" type="button">生成</button>' +
@@ -2309,7 +2313,7 @@
           ? unused.map((c) => '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)">' +
               '<code style="font-size:13px">' + esc(c.code) + '</code>' +
               '<button class="mini ghost" data-revoke="' + esc(c.code) + '" type="button">删除</button></div>').join('')
-          : '<p class="hint">还没有未使用的授权码，点「生成」来一批。</p>') +
+          : '<p class="hint">没有待发的码（现在不靠码把关，发不发都行）。</p>') +
         (used.length
           ? '<p class="hint" style="margin-top:8px">已用 ' + used.length + ' 个：' +
             used.slice(0, 20).map((c) => esc(c.code) + ' → ' + esc(c.usedByName || '?')).join('，') +
