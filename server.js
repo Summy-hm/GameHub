@@ -1428,7 +1428,7 @@ function smtpConfig() {
     pass: st.pass || process.env.SMTP_PASS || '',
     from: st.from || process.env.SMTP_FROM || (st.user || process.env.SMTP_USER || ''),
     secure: st.secure != null ? !!st.secure : port === 465,
-    ready: !!(host && (st.from || process.env.SMTP_FROM || st.user || process.env.SMTP_USER))
+    ready: !!(host && (st.user || process.env.SMTP_USER) && (st.pass || process.env.SMTP_PASS))
   };
 }
 

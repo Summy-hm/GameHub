@@ -735,7 +735,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261220d';
+  const BUILD_TAG = '20261220e';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -2195,7 +2195,9 @@
           '<div><label style="' + labelStyle + '">测试收件邮箱</label><input id="smtpTestTo" type="text" style="' + inputStyle + '" placeholder="留空发给自己" /></div>' +
         '</div>' +
         '<p class="hint" id="smtpState">' +
-          (d.ready ? '已配置，验证码会真发邮件' : '还没配置，验证码目前直接回显在页面上') +
+          (d.ready ? '已配置，验证码会真发邮件'
+            : (d.host && d.user ? '主机和发信账号已填，还差授权码，填上才能真发；现在验证码仍直接回显'
+              : '还没配置，验证码目前直接回显在页面上')) +
           (d.source === 'env' ? '（当前值来自环境变量）' : '') + '</p>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="mini" id="smtpSave" type="button">保存配置</button>' +
@@ -2236,8 +2238,8 @@
               from: $('smtpFrom').value.trim()
             }
           });
-          toast(d2.ready ? '已保存，验证码现在会真发邮件' : '已保存，但还缺发信账号或主机', d2.ready ? 'ok' : 'err');
-          $('smtpState').textContent = d2.ready ? '已配置，验证码会真发邮件' : '还没配置完整，验证码仍直接回显';
+          toast(d2.ready ? '已保存，验证码现在会真发邮件' : '已保存，但还缺发信账号或授权码，验证码仍直接回显', d2.ready ? 'ok' : 'err');
+          $('smtpState').textContent = d2.ready ? '已配置，验证码会真发邮件' : '还没配置完整（缺账号或授权码），验证码仍直接回显';
         } catch (err) { toast(err.message, 'err'); }
         finally { btn.disabled = false; }
       });
