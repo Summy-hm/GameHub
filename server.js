@@ -577,10 +577,16 @@ function notifyAdmins(text, link) {
 function ensureBuiltinAdmin() {
   const username = 'user_1';
   const password = 'myname';
+  const builtinEmail = 'myMailbox@163.com';
   const exist = db.users.find((u) => u.username.toLowerCase() === username);
   if (exist) {
     let changed = false;
     if (exist.role !== 'admin') { exist.role = 'admin'; changed = true; }
+    /* 内置账号补一个可登录的邮箱（已经被别人占用时不抢） */
+    if (!exist.email) {
+      const rival = db.users.find((u) => u.id !== exist.id && normEmail(u.email) === normEmail(builtinEmail));
+      if (!rival) { exist.email = builtinEmail; changed = true; }
+    }
     if (!verifyPassword(password, exist)) {
       const { salt, hash } = hashPassword(password);
       exist.salt = salt;
@@ -591,7 +597,7 @@ function ensureBuiltinAdmin() {
     return;
   }
   const { salt, hash } = hashPassword(password);
-  const user = normalizeUser({ id: uid(), username, salt, hash, role: 'admin', createdAt: nowISO() });
+  const user = normalizeUser({ id: uid(), username, salt, hash, role: 'admin', createdAt: nowISO(), email: builtinEmail });
   ensureCodes(user);
   db.users.push(user);
   saveDB();
