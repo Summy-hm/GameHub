@@ -47,12 +47,14 @@ function normalizeUser(u) {
     {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
-      phone: '', email: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
+      phone: '', phoneVerified: false, email: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
       tokens: [], recovery: null
     },
     u
   );
   merged.oauth = merged.oauth && typeof merged.oauth === 'object' ? merged.oauth : {};
+  /* 老数据：有手机号且没有该字段的，都视为当年验证过 */
+  if (merged.phone && typeof u.phoneVerified !== 'boolean') merged.phoneVerified = true;
   return merged;
 }
 
@@ -477,6 +479,7 @@ function scanUserView(user) {
     avatar: user.avatar || '',
     phone: maskPhone,
     hasPhone: !!user.phone,
+    phoneVerified: !!(user.phone && user.phoneVerified),
     email: user.email ? maskEmail(user.email) : '',
     hasEmail: !!user.email,
     hasPassword: user.hasPassword !== false,
@@ -1566,7 +1569,7 @@ async function handleApi(req, res, pathname) {
 
   /* 注册 */
   if (pathname === '/api/register' && method === 'POST') {
-    if (!hit('reg:' + clientIP(req), 5, 3600e3)) return sendJSON(res, 429, { ok: false, message: '注册过于频繁，请稍后再试' });
+    if (!hit('reg:' + clientIP(req), 10, 3600e3)) return sendJSON(res, 429, { ok: false, message: '注册试太多次了，过一会儿再试' });
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
@@ -1590,20 +1593,26 @@ async function handleApi(req, res, pathname) {
     if (er.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '邮箱验证码错太多次，重新获取' }); }
     if (er.purpose !== 'register' && er.purpose !== 'bind') return sendJSON(res, 400, { ok: false, message: '这个验证码不能用来注册，重新获取' });
     if (er.code !== emailCode) { er.tries += 1; return sendJSON(res, 400, { ok: false, message: '邮箱验证码不对' }); }
-    /* 手机号：格式 + 未被占用 + 验证码 */
-    if (!PHONE_RE.test(phone)) return sendJSON(res, 400, { ok: false, message: '手机号格式不对（11 位大陆号码）' });
-    if (phoneLookup(phone)) return sendJSON(res, 409, { ok: false, message: '这个手机号已经注册过了，直接登录即可' });
-    const pr = PHONE_CODES.get(phone);
-    if (!pr || pr.exp < now()) return sendJSON(res, 400, { ok: false, message: '手机验证码过期了，重新获取' });
-    if (pr.tries >= 5) { PHONE_CODES.delete(phone); return sendJSON(res, 429, { ok: false, message: '手机验证码错太多次，重新获取' }); }
-    if (pr.bindUserId) return sendJSON(res, 400, { ok: false, message: '这个验证码是给绑定用的，重新获取' });
-    if (pr.code !== phoneCode) { pr.tries += 1; return sendJSON(res, 400, { ok: false, message: '手机验证码不对' }); }
+    /* 手机号可选：不填就不绑手机；填了才校验格式与占用，验证码填了才验，不填记为未验证 */
+    let phoneVerified = false;
+    if (phone) {
+      if (!PHONE_RE.test(phone)) return sendJSON(res, 400, { ok: false, message: '手机号格式不对（11 位大陆号码），不想填就留空' });
+      if (phoneLookup(phone)) return sendJSON(res, 409, { ok: false, message: '这个手机号已经注册过了，直接登录即可' });
+      if (phoneCode) {
+        const pr = PHONE_CODES.get(phone);
+        if (!pr || pr.exp < now()) return sendJSON(res, 400, { ok: false, message: '手机验证码过期了，重新获取' });
+        if (pr.tries >= 5) { PHONE_CODES.delete(phone); return sendJSON(res, 429, { ok: false, message: '手机验证码错太多次，重新获取' }); }
+        if (pr.bindUserId) return sendJSON(res, 400, { ok: false, message: '这个验证码是给绑定用的，重新获取' });
+        if (pr.code !== phoneCode) { pr.tries += 1; return sendJSON(res, 400, { ok: false, message: '手机验证码不对' }); }
+        phoneVerified = true;
+      }
+    }
     EMAIL_CODES.delete(email);
-    PHONE_CODES.delete(phone);
+    if (phone) PHONE_CODES.delete(phone);
     const { salt, hash } = hashPassword(password);
     const user = normalizeUser({
       id: uid(), username, salt, hash, createdAt: nowISO(),
-      email, phone,
+      email, phone, phoneVerified,
       role: db.users.length === 0 ? 'admin' : 'user'
     });
     ensureCodes(user);
@@ -1854,6 +1863,7 @@ async function handleApi(req, res, pathname) {
     if (occupied && occupied.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个手机号已经绑了别的账号' });
     PHONE_CODES.delete(phone);
     viewer.phone = phone;
+    viewer.phoneVerified = true;
     saveDB();
     return sendJSON(res, 200, { ok: true, phone });
   }
@@ -4483,7 +4493,7 @@ function serveScanPage(req, res) {
     'function fmt(ms){var s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}',
     'function paint(){if(CODE)$("codeEl").textContent=CODE.slice(0,3)+" "+CODE.slice(3);var left=EXP-Date.now();$("codeMeta").textContent=left>0?("验证码还有 "+fmt(left)+" 失效"):"验证码已过期，回电脑重新生成"}',
     'function renderBinds(u){var names={wechat:"微信",gitee:"Gitee",github:"GitHub"};var rows=[];',
-    'if(u.hasEmail)rows.push(["邮箱",u.email,"email"]);','if(u.hasPhone)rows.push(["手机号",u.phone,"phone"]);',
+    'if(u.hasEmail)rows.push(["邮箱",u.email,"email"]);','if(u.hasPhone)rows.push(["手机号"+(u.phoneVerified?"":"（未验证）"),u.phone,"phone"]);',
     'var list=u.providers||Object.keys(names);',
     'list.forEach(function(p){var bound=(u.oauth||[]).indexOf(p)>=0;rows.push([names[p]||p,bound?"已绑定":"未绑定",bound?p:""])});',
     'var html="";rows.forEach(function(r){html+=\'<div class="row"><div><div class="k">\'+r[0]+\'</div><div class="v">\'+(r[1]||"")+\'</div></div>\'+(r[2]?\'<button class="mini" data-un="\'+r[2]+\'">解绑</button>\':\'<span class="v">去电脑绑定</span>\')+"</div>"});',
