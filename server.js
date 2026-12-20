@@ -9,6 +9,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
+const tls = require('tls');
 const { spawn, spawnSync } = require('child_process');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -45,7 +47,7 @@ function normalizeUser(u) {
     {
       role: 'user', followers: [], following: [], notifications: [], redeemCodes: [],
       nextCodeAt: 0, lastSeenAt: 0, createdAt: new Date().toISOString(),
-      phone: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
+      phone: '', email: '', oauth: {}, avatar: '', hasPassword: true, name: '', bio: '', twofa: null,
       tokens: [], recovery: null
     },
     u
@@ -475,6 +477,8 @@ function scanUserView(user) {
     avatar: user.avatar || '',
     phone: maskPhone,
     hasPhone: !!user.phone,
+    email: user.email ? maskEmail(user.email) : '',
+    hasEmail: !!user.email,
     hasPassword: user.hasPassword !== false,
     twofa: !!(user.twofa && user.twofa.enabled),
     oauth: Object.keys(user.oauth || {}),
@@ -1374,6 +1378,160 @@ function findOrCreateOauthUser(provider, profile, viewer) {
 }
 
 /* ==================== 手机号登录 ==================== */
+const EMAIL_CODES = new Map();  // email -> { code, exp, purpose, tries }
+const EMAIL_DOMAINS = ['139.com', '163.com', 'qq.com', 'outlook.com'];
+const EMAIL_HINT = '支持 139.com、163.com、qq.com、outlook.com 四种邮箱';
+const EMAIL_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/;
+
+function normEmail(v) {
+  return String(v || '').trim().toLowerCase();
+}
+
+function emailDomainOk(email) {
+  const parts = normEmail(email).split('@');
+  return parts.length === 2 && EMAIL_DOMAINS.includes(parts[1]);
+}
+
+function emailLookup(email) {
+  const e = normEmail(email);
+  if (!e) return null;
+  return db.users.find((u) => u.email && normEmail(u.email) === e) || null;
+}
+
+function maskEmail(email) {
+  const e = normEmail(email);
+  const at = e.indexOf('@');
+  if (at < 1) return '';
+  const name = e.slice(0, at);
+  const keep = name.slice(0, Math.min(2, name.length));
+  return keep + '***' + e.slice(at);
+}
+
+/* ---- 邮件发送（站长配了 SMTP 才真发，否则验证码直接回显） ---- */
+function smtpConfig() {
+  const st = (db.settings && db.settings.smtp) || {};
+  const host = st.host || process.env.SMTP_HOST || '';
+  const port = Number(st.port || process.env.SMTP_PORT || 465);
+  return {
+    host,
+    port,
+    user: st.user || process.env.SMTP_USER || '',
+    pass: st.pass || process.env.SMTP_PASS || '',
+    from: st.from || process.env.SMTP_FROM || (st.user || process.env.SMTP_USER || ''),
+    secure: st.secure != null ? !!st.secure : port === 465,
+    ready: !!(host && (st.from || process.env.SMTP_FROM || st.user || process.env.SMTP_USER))
+  };
+}
+
+function smtpSend(cfg, to, subject, body) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let sock = null;
+    let buf = '';
+    let queue = [];
+    let current = null;
+
+    const finish = (ok, why) => {
+      if (finished) return;
+      finished = true;
+      try { sock && sock.destroy(); } catch (e) {}
+      if (!ok && why) console.error('[smtp]', why);
+      resolve(ok);
+    };
+
+    const next = () => {
+      if (!queue.length) return;
+      current = queue.shift();
+      try { sock.write(current.cmd); } catch (e) { finish(false, e.message); }
+    };
+
+    const onLine = (line) => {
+      const code = line.slice(0, 3);
+      if (line[3] === '-') return;   // 多行响应继续等
+      if (!current) return;
+      const okCodes = current.ok;
+      const ok = okCodes.indexOf(code) >= 0 || okCodes.indexOf('*') >= 0;
+      if (!ok) return finish(false, line);
+      if (current.after) current.after(line);
+      next();
+    };
+
+    const onData = (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        onLine(line);
+      }
+    };
+
+    const start = () => {
+      queue = [
+        { cmd: 'EHLO gamehub\r\n', ok: ['250'] },
+        { cmd: 'AUTH LOGIN\r\n', ok: ['334'] },
+        { cmd: Buffer.from(cfg.user).toString('base64') + '\r\n', ok: ['334'] },
+        { cmd: Buffer.from(cfg.pass).toString('base64') + '\r\n', ok: ['235'] },
+        { cmd: 'MAIL FROM:<' + cfg.from + '>\r\n', ok: ['250'] },
+        { cmd: 'RCPT TO:<' + to + '>\r\n', ok: ['250', '251'] },
+        { cmd: 'DATA\r\n', ok: ['354'] }
+      ];
+      queue.push({
+        cmd: 'From: ' + cfg.from + '\r\nTo: ' + to + '\r\nSubject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=\r\n' +
+             'MIME-Version: 1.0\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n' +
+             Buffer.from(body, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n') + '\r\n.\r\n',
+        ok: ['250']
+      });
+      queue.push({ cmd: 'QUIT\r\n', ok: ['221', '*'], after: () => finish(true) });
+      // 先等服务器 220 问候，再开始发命令
+      current = { cmd: '', ok: ['220'], after: () => next() };
+    };
+
+    try {
+      sock = cfg.secure
+        ? tls.connect({ host: cfg.host, port: cfg.port, servername: cfg.host })
+        : net.connect({ host: cfg.host, port: cfg.port });
+      sock.setEncoding('utf8');
+      sock.setTimeout(12000, () => finish(false, 'timeout'));
+      sock.on('data', onData);
+      sock.on('error', (e) => finish(false, e.message));
+      sock.on('close', () => finish(false, 'closed'));
+      if (cfg.secure) sock.on('secureConnect', () => start());
+      else sock.on('connect', () => start());
+    } catch (e) {
+      finish(false, e.message);
+    }
+  });
+}
+
+/* 登录收尾：启用了验证码就走第二步，否则直接发会话 */
+function finishLoginFor(user, req, res) {
+  if (user.twofa && user.twofa.enabled) {
+    twofaCleanup();
+    const ticket = crypto.randomBytes(16).toString('hex');
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    db.loginTickets[ticket] = { userId: user.id, code, exp: Date.now() + LOGIN_TICKET_TTL, attempts: 0, used: false };
+    saveDB();
+    return sendJSON(res, 200, { ok: true, twofa: true, ticket, methods: { code: true, qr: true, recovery: !!user.twofa.recovery } });
+  }
+  user.lastLoginAt = now();
+  saveDB();
+  return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
+    'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
+  });
+}
+
+async function sendEmailCode(email, code, purpose) {
+  const cfg = smtpConfig();
+  const subject = 'GameHub 邮箱验证码 ' + code;
+  const body = '你的 GameHub 验证码是 ' + code + '，5 分钟内有效。\n' +
+    (purpose === 'register' ? '用于注册账号。' : purpose === 'bind' ? '用于绑定邮箱。' : '用于邮箱登录。') +
+    '\n如果不是你本人操作，忽略这封邮件即可。';
+  if (!cfg.ready) return { sent: false, dev: true };
+  const ok = await smtpSend(cfg, email, subject, body);
+  return { sent: ok, dev: !ok };
+}
+
 const PHONE_CODES = new Map();  // phone -> { code, exp, username, tries }
 const PHONE_RE = /^1[3-9]\d{9}$/;
 
@@ -1412,6 +1570,10 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
+    const email = normEmail(body.email);
+    const emailCode = String(body.emailCode || '').replace(/\D/g, '');
+    const phone = normalizePhone(body.phone);
+    const phoneCode = String(body.phoneCode || '').replace(/\D/g, '');
     if (!/^[a-zA-Z0-9_\u4e00-\u9fa5]{3,20}$/.test(username)) {
       return sendJSON(res, 400, { ok: false, message: '账号名为 3-20 位，支持中英文、数字、下划线' });
     }
@@ -1419,9 +1581,29 @@ async function handleApi(req, res, pathname) {
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       return sendJSON(res, 409, { ok: false, message: '该账号名已被注册' });
     }
+    /* 邮箱：格式 + 白名单 + 未被占用 + 验证码 */
+    if (!EMAIL_RE.test(email)) return sendJSON(res, 400, { ok: false, message: '邮箱格式不对' });
+    if (!emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: '邮箱只支持 139.com / 163.com / qq.com / outlook.com' });
+    if (emailLookup(email)) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经注册过了，直接登录即可' });
+    const er = EMAIL_CODES.get(email);
+    if (!er || er.exp < now()) return sendJSON(res, 400, { ok: false, message: '邮箱验证码过期了，重新获取' });
+    if (er.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '邮箱验证码错太多次，重新获取' }); }
+    if (er.purpose !== 'register' && er.purpose !== 'bind') return sendJSON(res, 400, { ok: false, message: '这个验证码不能用来注册，重新获取' });
+    if (er.code !== emailCode) { er.tries += 1; return sendJSON(res, 400, { ok: false, message: '邮箱验证码不对' }); }
+    /* 手机号：格式 + 未被占用 + 验证码 */
+    if (!PHONE_RE.test(phone)) return sendJSON(res, 400, { ok: false, message: '手机号格式不对（11 位大陆号码）' });
+    if (phoneLookup(phone)) return sendJSON(res, 409, { ok: false, message: '这个手机号已经注册过了，直接登录即可' });
+    const pr = PHONE_CODES.get(phone);
+    if (!pr || pr.exp < now()) return sendJSON(res, 400, { ok: false, message: '手机验证码过期了，重新获取' });
+    if (pr.tries >= 5) { PHONE_CODES.delete(phone); return sendJSON(res, 429, { ok: false, message: '手机验证码错太多次，重新获取' }); }
+    if (pr.bindUserId) return sendJSON(res, 400, { ok: false, message: '这个验证码是给绑定用的，重新获取' });
+    if (pr.code !== phoneCode) { pr.tries += 1; return sendJSON(res, 400, { ok: false, message: '手机验证码不对' }); }
+    EMAIL_CODES.delete(email);
+    PHONE_CODES.delete(phone);
     const { salt, hash } = hashPassword(password);
     const user = normalizeUser({
       id: uid(), username, salt, hash, createdAt: nowISO(),
+      email, phone,
       role: db.users.length === 0 ? 'admin' : 'user'
     });
     ensureCodes(user);
@@ -1771,6 +1953,12 @@ async function handleApi(req, res, pathname) {
       saveDB();
       return sendJSON(res, 200, { ok: true, user: scanUserView(user) });
     }
+    if (type === 'email') {
+      if (!user.email) return sendJSON(res, 400, { ok: false, message: '还没绑定邮箱' });
+      user.email = '';
+      saveDB();
+      return sendJSON(res, 200, { ok: true, user: scanUserView(user) });
+    }
     if (!user.oauth || !user.oauth[type]) return sendJSON(res, 400, { ok: false, message: '还没绑定' });
     delete user.oauth[type];
     saveDB();
@@ -1816,6 +2004,70 @@ async function handleApi(req, res, pathname) {
     };
     saveDB();
     return sendJSON(res, 200, { ok: true, ready: !!(db.settings.oauth[provider].clientId && db.settings.oauth[provider].clientSecret) });
+  }
+
+  /* ---- 邮箱验证码 ---- */
+  if (pathname === '/api/email/code' && method === 'POST') {
+    if (!hit('email:' + clientIP(req), 8, 600e3)) return sendJSON(res, 429, { ok: false, message: '获取太频繁，等几分钟再试' });
+    const body = await readBody(req);
+    const email = normEmail(body.email);
+    const purpose = String(body.purpose || 'register');
+    const viewer = getSessionUser(req);
+    if (!EMAIL_RE.test(email)) return sendJSON(res, 400, { ok: false, message: '邮箱格式不对' });
+    if (!emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: EMAIL_HINT });
+    const owner = emailLookup(email);
+    if (purpose === 'register' && owner) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经注册过了，直接登录' });
+    if (purpose === 'login' && !owner) return sendJSON(res, 404, { ok: false, message: '这个邮箱还没注册，先去注册' });
+    if (purpose === 'bind') {
+      if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+      if (owner && owner.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经绑定到别的账号了' });
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : '' });
+    const r = await sendEmailCode(email, code, purpose);
+    if (r.sent) {
+      return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' });
+    }
+    return sendJSON(res, 200, {
+      ok: true, sent: false, dev: true, code,
+      message: '暂未配置邮箱服务，验证码直接给你：' + code + '（5 分钟内有效）'
+    });
+  }
+
+  /* 邮箱 + 验证码登录（免密码） */
+  if (pathname === '/api/email/login' && method === 'POST') {
+    if (!hit('emaillogin:' + clientIP(req), 20, 600e3)) return sendJSON(res, 429, { ok: false, message: '尝试太频繁，歇一会' });
+    const body = await readBody(req);
+    const email = normEmail(body.email);
+    const code = String(body.code || '').replace(/\D/g, '');
+    const rec = EMAIL_CODES.get(email);
+    if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码过期了，重新获取' });
+    if (rec.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取验证码' }); }
+    if (rec.code !== code) { rec.tries += 1; return sendJSON(res, 400, { ok: false, message: '验证码不对' }); }
+    const user = emailLookup(email);
+    if (!user) return sendJSON(res, 404, { ok: false, message: '这个邮箱还没注册' });
+    EMAIL_CODES.delete(email);
+    return finishLoginFor(user, req, res);
+  }
+
+  /* 绑定 / 换绑邮箱 */
+  if (pathname === '/api/account/email/bind' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
+    const body = await readBody(req);
+    const email = normEmail(body.email);
+    const code = String(body.code || '').replace(/\D/g, '');
+    if (!EMAIL_RE.test(email) || !emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: EMAIL_HINT });
+    const owner = emailLookup(email);
+    if (owner && owner.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经绑定到别的账号了' });
+    const rec = EMAIL_CODES.get(email);
+    if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码过期了，重新获取' });
+    if (rec.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取' }); }
+    if (rec.code !== code) { rec.tries += 1; return sendJSON(res, 400, { ok: false, message: '验证码不对' }); }
+    EMAIL_CODES.delete(email);
+    viewer.email = email;
+    saveDB();
+    return sendJSON(res, 200, { ok: true, email });
   }
 
   /* ---- 手机号验证码 ---- */
@@ -1901,8 +2153,10 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const username = String(body.username || '').trim();
     const password = String(body.password || '');
-    const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
-    if (!user || !verifyPassword(password, user)) return sendJSON(res, 401, { ok: false, message: '账号名或密码不正确' });
+    const asEmail = normEmail(username);
+    const user = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase()) ||
+      (asEmail ? db.users.find((u) => u.email && normEmail(u.email) === asEmail) : null);
+    if (!user || !verifyPassword(password, user)) return sendJSON(res, 401, { ok: false, message: '账号名 / 邮箱 或密码不正确' });
     if (user.twofa && user.twofa.enabled) {
       twofaCleanup();
       const ticket = crypto.randomBytes(16).toString('hex');
@@ -2024,7 +2278,7 @@ async function handleApi(req, res, pathname) {
     const links = accountLinks(user);
     return sendJSON(res, 200, {
       ok: true,
-      user: Object.assign(publicUser(user), { role: user.role, phone: user.phone || '' }),
+      user: Object.assign(publicUser(user), { role: user.role, phone: user.phone || '', email: user.email || '' }),
       gameCount: db.games.filter((g) => g.ownerId === user.id).length,
       unread,
       links
@@ -4229,7 +4483,7 @@ function serveScanPage(req, res) {
     'function fmt(ms){var s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}',
     'function paint(){if(CODE)$("codeEl").textContent=CODE.slice(0,3)+" "+CODE.slice(3);var left=EXP-Date.now();$("codeMeta").textContent=left>0?("验证码还有 "+fmt(left)+" 失效"):"验证码已过期，回电脑重新生成"}',
     'function renderBinds(u){var names={wechat:"微信",gitee:"Gitee",github:"GitHub"};var rows=[];',
-    'if(u.hasPhone)rows.push(["手机号",u.phone,"phone"]);',
+    'if(u.hasEmail)rows.push(["邮箱",u.email,"email"]);','if(u.hasPhone)rows.push(["手机号",u.phone,"phone"]);',
     'var list=u.providers||Object.keys(names);',
     'list.forEach(function(p){var bound=(u.oauth||[]).indexOf(p)>=0;rows.push([names[p]||p,bound?"已绑定":"未绑定",bound?p:""])});',
     'var html="";rows.forEach(function(r){html+=\'<div class="row"><div><div class="k">\'+r[0]+\'</div><div class="v">\'+(r[1]||"")+\'</div></div>\'+(r[2]?\'<button class="mini" data-un="\'+r[2]+\'">解绑</button>\':\'<span class="v">去电脑绑定</span>\')+"</div>"});',

@@ -589,8 +589,8 @@
       <div id="authError" class="form-error"></div>
       <form id="authForm" autocomplete="on">
         <div class="field">
-          <label for="username">账号名</label>
-          <input id="username" name="username" type="text" maxlength="20" placeholder="3-20 位，中英文 / 数字 / 下划线" autocomplete="username" />
+          <label for="username">账号名或邮箱</label>
+          <input id="username" name="username" type="text" maxlength="64" placeholder="账号名，或注册邮箱（139/163/qq/outlook）" autocomplete="username" />
         </div>
         <div class="field">
           <label for="password">密码</label>
@@ -599,6 +599,28 @@
         <div class="field hidden" id="confirmField">
           <label for="confirm">确认密码</label>
           <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
+        </div>
+        <div class="field hidden" data-reg id="regEmailField">
+          <label for="regEmail">邮箱</label>
+          <div class="phone-line">
+            <input id="regEmail" type="text" placeholder="139.com / 163.com / qq.com / outlook.com" autocomplete="email" />
+            <button class="btn btn-ghost" id="regEmailSend" type="button">获取验证码</button>
+          </div>
+        </div>
+        <div class="field hidden" data-reg id="regEmailCodeField">
+          <label for="regEmailCode">邮箱验证码</label>
+          <input id="regEmailCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code" />
+        </div>
+        <div class="field hidden" data-reg id="regPhoneField">
+          <label for="regPhone">手机号</label>
+          <div class="phone-line">
+            <input id="regPhone" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位大陆手机号" autocomplete="tel" />
+            <button class="btn btn-ghost" id="regPhoneSend" type="button">获取验证码</button>
+          </div>
+        </div>
+        <div class="field hidden" data-reg id="regPhoneCodeField">
+          <label for="regPhoneCode">手机验证码</label>
+          <input id="regPhoneCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" />
         </div>
         <button class="btn btn-primary" id="authSubmit" type="submit" style="width:100%;padding:13px">进入 GameHub</button>
         <button class="link-btn" id="forgotBtn" type="button">忘记密码？用修复代码重置</button>
@@ -713,7 +735,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261219c';
+  const BUILD_TAG = '20261220a';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1008,6 +1030,7 @@
     $('tabLogin').classList.toggle('active', isLogin);
     $('tabRegister').classList.toggle('active', !isLogin);
     $('confirmField').classList.toggle('hidden', isLogin);
+    document.querySelectorAll('[data-reg]').forEach((el) => el.classList.toggle('hidden', isLogin));
     $('authSubmit').textContent = isLogin ? '进入 GameHub' : '注册并进入';
     $('switchText').textContent = isLogin ? '还没有账号？' : '已经有账号？';
     $('switchBtn').textContent = isLogin ? '立即注册' : '去登录';
@@ -1018,6 +1041,35 @@
   $('tabLogin').addEventListener('click', () => setAuthMode('login'));
   $('tabRegister').addEventListener('click', () => setAuthMode('register'));
   $('switchBtn').addEventListener('click', () => setAuthMode(state.authMode === 'login' ? 'register' : 'login'));
+
+  /* 注册时获取邮箱 / 手机验证码 */
+  (function () {
+    const mailBtn = $('regEmailSend');
+    const phoneBtn = $('regPhoneSend');
+    if (mailBtn) mailBtn.addEventListener('click', async () => {
+      const email = ($('regEmail').value || '').trim();
+      if (!email) return toast('先填邮箱', 'err');
+      mailBtn.disabled = true;
+      try {
+        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'register' } });
+        toast(d.message, d.dev ? 'ok' : 'ok');
+        if (d.dev && d.code) $('regEmailCode').value = d.code;
+      } catch (err) { toast(err.message, 'err'); }
+      finally { setTimeout(() => { mailBtn.disabled = false; }, 4000); }
+    });
+    if (phoneBtn) phoneBtn.addEventListener('click', async () => {
+      const phone = ($('regPhone').value || '').replace(/\D/g, '');
+      const username = ($('username').value || '').trim();
+      if (!/^1[3-9]\d{9}$/.test(phone)) return toast('手机号要 11 位', 'err');
+      phoneBtn.disabled = true;
+      try {
+        const d = await api('/api/phone/code', { method: 'POST', body: { phone, username } });
+        toast(d.message);
+        if (d.dev && d.code) $('regPhoneCode').value = d.code;
+      } catch (err) { toast(err.message, 'err'); }
+      finally { setTimeout(() => { phoneBtn.disabled = false; }, 4000); }
+    });
+  })();
 
   $('authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1033,7 +1085,18 @@
     const btn = $('authSubmit');
     btn.disabled = true;
     try {
-      const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body: { username, password } });
+      if (state.authMode === 'register') {
+        const email = ($('regEmail').value || '').trim();
+        const emailCode = ($('regEmailCode').value || '').replace(/\D/g, '');
+        const phone = ($('regPhone').value || '').replace(/\D/g, '');
+        const phoneCode = ($('regPhoneCode').value || '').replace(/\D/g, '');
+        if (!email) return (errBox.textContent = '注册要填邮箱', errBox.classList.add('show'));
+        if (emailCode.length !== 6) return (errBox.textContent = '填邮箱收到的 6 位验证码', errBox.classList.add('show'));
+        if (!/^1[3-9]\d{9}$/.test(phone)) return (errBox.textContent = '注册要填 11 位手机号', errBox.classList.add('show'));
+        if (phoneCode.length !== 6) return (errBox.textContent = '填手机收到的 6 位验证码', errBox.classList.add('show'));
+        var payload = { username, password, email, emailCode, phone, phoneCode };
+      }
+      const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body: payload || { username, password } });
       if (data.twofa) {
         showTwofa(data.ticket, data.methods || {});
         return;
@@ -1800,6 +1863,10 @@
     const row = (label, state, actionHTML) =>
       '<div class="acct-row"><b>' + label + '</b><span class="state">' + state + '</span>' + actionHTML + '</div>';
 
+    const emailVal = me2.email || '';
+    const emailRow = row('邮箱', emailVal ? esc(emailVal) : '未绑定（139/163/qq/outlook）',
+      '<button data-bind-email="1" type="button">' + (emailVal ? '换绑邮箱' : '绑定邮箱') + '</button>');
+
     const phoneRow = links.phone
       ? row('手机号', maskPhone(links.phone), '<button class="ghost" data-unbind="phone" type="button">解绑</button>')
       : row('手机号', '未绑定', '<button data-bind-phone type="button">绑定手机号</button>');
@@ -1843,7 +1910,7 @@
     return '<div class="acct-card">' +
       '<h3>账号与安全</h3>' +
       '<p class="sub">绑定第三方账号和手机号后，下次可以直接用它们登录。开启登录验证后，登录还要再填一次手机上的验证码。</p>' +
-      phoneRow + pRows + twofaRow + adminCfg +
+      emailRow + phoneRow + pRows + twofaRow + adminCfg +
       '</div>';
   }
 
@@ -2065,6 +2132,11 @@
       bindPhoneBtn.addEventListener('click', () => openBindPhone());
     }
 
+    const bindEmailBtn = card.querySelector('[data-bind-email]');
+    if (bindEmailBtn) {
+      bindEmailBtn.addEventListener('click', () => openBindEmail());
+    }
+
     bindTwofaCard();
 
     card.querySelectorAll('[data-cfg]').forEach((rowEl) => {
@@ -2088,6 +2160,55 @@
           btn.disabled = false;
         }
       });
+    });
+  }
+
+  function openBindEmail() {
+    let mask = document.getElementById('beMask');
+    if (mask) mask.remove();
+    mask = document.createElement('div');
+    mask.id = 'beMask';
+    mask.className = 'pv-mask on';
+    mask.style.backdropFilter = 'none';
+    mask.innerHTML =
+      '<div class="bp-box">' +
+        '<h3>绑定 / 换绑邮箱</h3>' +
+        '<div class="field"><label>邮箱</label><div class="phone-line">' +
+          '<input id="beEmail" type="text" placeholder="139.com / 163.com / qq.com / outlook.com" />' +
+          '<button class="btn btn-ghost" id="beSend" type="button">获取验证码</button></div></div>' +
+        '<div class="field"><label>邮箱验证码</label><input id="beCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" /></div>' +
+        '<p class="hint" id="beTip"></p>' +
+        '<div class="bp-acts"><button class="btn btn-ghost" id="beCancel" type="button">取消</button>' +
+        '<button class="btn btn-primary" id="beOk" type="button">确认绑定</button></div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'beCancel') mask.remove(); });
+    $('beSend').addEventListener('click', async () => {
+      const email = $('beEmail').value.trim();
+      if (!email) return ($('beTip').textContent = '先填邮箱');
+      $('beSend').disabled = true;
+      try {
+        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'bind' } });
+        $('beTip').textContent = d.message;
+        if (d.dev && d.code) $('beCode').value = d.code;
+      } catch (err) {
+        $('beTip').textContent = err.message;
+      } finally {
+        setTimeout(() => { $('beSend').disabled = false; }, 4000);
+      }
+    });
+    $('beOk').addEventListener('click', async () => {
+      const email = $('beEmail').value.trim();
+      const code = ($('beCode').value || '').replace(/\D/g, '');
+      if (!email || code.length !== 6) return ($('beTip').textContent = '邮箱或验证码不完整');
+      try {
+        await api('/api/account/email/bind', { method: 'POST', body: { email, code } });
+        mask.remove();
+        toast('邮箱已绑定', 'ok');
+        renderMe('games');
+      } catch (err) {
+        $('beTip').textContent = err.message;
+      }
     });
   }
 
