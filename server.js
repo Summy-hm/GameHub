@@ -40,7 +40,7 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} }, scanTokens: {}, scanSessions: {}, loginTickets: {} };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} }, scanTokens: {}, scanSessions: {}, loginTickets: {}, regCodes: [] };
 
 function normalizeUser(u) {
   const merged = Object.assign(
@@ -126,7 +126,11 @@ function readDBFile(file) {
     orgs: (parsed.orgs || []).map((o) => Object.assign({ members: [] }, o)),
     pulls: (parsed.pulls || []).filter((p) => p && p.id),
     seq: Number(parsed.seq) || 0,
-    settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : { oauth: {} }
+    settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : { oauth: {} },
+    regCodes: Array.isArray(parsed.regCodes) ? parsed.regCodes : [],
+    scanTokens: parsed.scanTokens || {},
+    scanSessions: parsed.scanSessions || {},
+    loginTickets: parsed.loginTickets || {}
   };
 }
 
@@ -1610,6 +1614,37 @@ function validUsername(name) {
   return /^[a-zA-Z0-9_\u4e00-\u9fa5]{3,20}$/.test(String(name || ''));
 }
 
+/* ==================== 注册授权码（一码一人） ==================== */
+const REGCODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // 去掉容易看错的 0 O 1 I
+
+function normRegCode(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function fmtRegCode(plain) {
+  return String(plain || '').replace(/(.{4})(?=.)/g, '$1-');
+}
+
+function genRegCode() {
+  for (;;) {
+    let plain = '';
+    for (let i = 0; i < 12; i++) plain += REGCODE_ALPHABET[crypto.randomInt(0, REGCODE_ALPHABET.length)];
+    const code = fmtRegCode(plain);
+    if (!db.regCodes.some((r) => normRegCode(r.code) === normRegCode(code))) return code;
+  }
+}
+
+function regRequireCode() {
+  const reg = (db.settings && db.settings.register) || {};
+  return reg.requireCode !== false;
+}
+
+function findRegCode(v) {
+  const n = normRegCode(v);
+  if (!n) return null;
+  return db.regCodes.find((r) => normRegCode(r.code) === n) || null;
+}
+
 /* ==================== 业务接口 ==================== */
 async function handleApi(req, res, pathname) {
   const method = req.method.toUpperCase();
@@ -1625,6 +1660,11 @@ async function handleApi(req, res, pathname) {
       const qs = url.search ? url.search : '';
       return movedNotice(res, '/api/games/' + fixed + (aliasHit[2] || '') + qs, 307);
     }
+  }
+
+  /* 注册模式：注册页要不要显示授权码框 */
+  if (pathname === '/api/register/mode' && method === 'GET') {
+    return sendJSON(res, 200, { ok: true, requireCode: regRequireCode() });
   }
 
   /* 注册 */
@@ -1643,6 +1683,15 @@ async function handleApi(req, res, pathname) {
     if (password.length < 6 || password.length > 64) return sendJSON(res, 400, { ok: false, message: '密码长度需在 6-64 位之间' });
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
       return sendJSON(res, 409, { ok: false, message: '该账号名已被注册' });
+    }
+    /* 授权码：一码一人，用掉就绑定这个账号 */
+    const needCode = regRequireCode();
+    let usedRegCode = null;
+    if (needCode) {
+      const rc = findRegCode(body.regCode);
+      if (!rc) return sendJSON(res, 400, { ok: false, message: '授权码不对，检查一下是不是抄错了（连字符可以不管）' });
+      if (rc.usedBy) return sendJSON(res, 409, { ok: false, message: '这个授权码已经给 ' + (rc.usedByName || '别人') + ' 用过了，一个码只能注册一个账号' });
+      usedRegCode = rc;
     }
     /* 邮箱：格式 + 白名单 + 未被占用 + 验证码 */
     if (!EMAIL_RE.test(email)) return sendJSON(res, 400, { ok: false, message: '邮箱格式不对' });
@@ -1677,6 +1726,11 @@ async function handleApi(req, res, pathname) {
     });
     ensureCodes(user);
     db.users.push(user);
+    if (usedRegCode) {
+      usedRegCode.usedBy = user.id;
+      usedRegCode.usedByName = user.username;
+      usedRegCode.usedAt = nowISO();
+    }
     saveDB();
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
       'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
@@ -2074,6 +2128,59 @@ async function handleApi(req, res, pathname) {
     };
     saveDB();
     return sendJSON(res, 200, { ok: true, ready: !!(db.settings.oauth[provider].clientId && db.settings.oauth[provider].clientSecret) });
+  }
+
+  /* ---- 管理员：注册授权码 ---- */
+  if (pathname === '/api/admin/regcodes' && method === 'GET') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const list = db.regCodes.map((r) => ({
+      code: r.code, usedBy: r.usedBy || '', usedByName: r.usedByName || '', usedAt: r.usedAt || '', createdAt: r.createdAt || ''
+    }));
+    return sendJSON(res, 200, {
+      ok: true, requireCode: regRequireCode(), total: list.length,
+      unused: list.filter((r) => !r.usedBy).length,
+      codes: list.slice().sort((a, b) => (a.usedBy ? 1 : 0) - (b.usedBy ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)))
+    });
+  }
+
+  if (pathname === '/api/admin/regcodes/generate' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    let count = Number(body.count) || 5;
+    if (count < 1) count = 1;
+    if (count > 50) count = 50;
+    const made = [];
+    for (let i = 0; i < count; i++) {
+      const code = genRegCode();
+      db.regCodes.push({ code, createdAt: nowISO(), createdBy: viewer.username, usedBy: '', usedByName: '', usedAt: '' });
+      made.push(code);
+    }
+    saveDB();
+    return sendJSON(res, 200, { ok: true, codes: made, total: db.regCodes.length });
+  }
+
+  if (pathname === '/api/admin/regcodes/revoke' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    const rc = findRegCode(body.code);
+    if (!rc) return sendJSON(res, 404, { ok: false, message: '没找到这个授权码' });
+    if (rc.usedBy) return sendJSON(res, 400, { ok: false, message: '这个码已经用掉了，删掉会影响追溯，不能删' });
+    db.regCodes = db.regCodes.filter((r) => r !== rc);
+    saveDB();
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/regcodes/require' && method === 'POST') {
+    const viewer = getSessionUser(req);
+    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
+    const body = await readBody(req);
+    db.settings = db.settings || {};
+    db.settings.register = Object.assign({}, db.settings.register, { requireCode: !!body.requireCode });
+    saveDB();
+    return sendJSON(res, 200, { ok: true, requireCode: regRequireCode() });
   }
 
   /* ---- 管理员：邮箱服务（SMTP）配置 ---- */
@@ -4742,6 +4849,21 @@ loadDB();
   if (changed) saveDB();
 })();
 ensureBuiltinAdmin();
+
+/* 首次启动没码时播种一批，避免「需要授权码但一个都没有」把注册锁死 */
+function ensureRegCodes() {
+  if (Array.isArray(db.regCodes) && db.regCodes.length) return;
+  db.regCodes = db.regCodes || [];
+  const made = [];
+  for (let i = 0; i < 10; i++) {
+    const code = genRegCode();
+    db.regCodes.push({ code, createdAt: nowISO(), createdBy: 'system', usedBy: '', usedByName: '', usedAt: '' });
+    made.push(code);
+  }
+  saveDB();
+  console.log('[regcodes] 已初始化 10 个注册授权码：' + made.join(' '));
+}
+ensureRegCodes();
 snapshotIfNeeded();
 
 const server = http.createServer((req, res) => {

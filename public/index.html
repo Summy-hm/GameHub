@@ -600,6 +600,10 @@
           <label for="confirm">确认密码</label>
           <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
         </div>
+        <div class="field hidden" data-reg id="regCodeField">
+          <label for="regCode">授权码</label>
+          <input id="regCode" type="text" maxlength="20" placeholder="站长发的授权码，注册后归属你这个账号" autocomplete="off" />
+        </div>
         <div class="field hidden" data-reg id="regEmailField">
           <label for="regEmail">邮箱</label>
           <div class="phone-line">
@@ -735,7 +739,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261220g';
+  const BUILD_TAG = '20261220h';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1036,6 +1040,12 @@
     $('switchBtn').textContent = isLogin ? '立即注册' : '去登录';
     $('password').setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password');
     $('authError').classList.remove('show');
+    if (!isLogin) {
+      api('/api/register/mode').then((d) => {
+        const el = $('regCodeField');
+        if (el) el.classList.toggle('hidden', !d.requireCode);
+      }).catch(() => {});
+    }
   }
 
   $('tabLogin').addEventListener('click', () => setAuthMode('login'));
@@ -1097,13 +1107,18 @@
         const emailCode = ($('regEmailCode').value || '').replace(/\D/g, '');
         const phone = ($('regPhone').value || '').replace(/\D/g, '');
         let phoneCode = ($('regPhoneCode').value || '').replace(/\D/g, '');
+        const regCodeEl = $('regCode');
+        const regCode = regCodeEl ? regCodeEl.value.trim() : '';
+        if (regCodeEl && !$('regCodeField').classList.contains('hidden') && !regCode) {
+          return (errBox.textContent = '填一下站长给你的授权码', errBox.classList.add('show'));
+        }
         if (!email) return (errBox.textContent = '注册要填邮箱', errBox.classList.add('show'));
         if (emailCode.length !== 6) return (errBox.textContent = '填邮箱收到的 6 位验证码', errBox.classList.add('show'));
         if (phone && !/^1[3-9]\d{9}$/.test(phone)) return (errBox.textContent = '手机号要 11 位，不填就清空这一栏', errBox.classList.add('show'));
         if (phoneCode && phoneCode.length !== 6) return (errBox.textContent = '手机验证码是 6 位数字', errBox.classList.add('show'));
         if (phoneCode && !phone) return (errBox.textContent = '填了手机验证码，上面把手机号也填一下', errBox.classList.add('show'));
         phoneCode = phone ? phoneCode : '';
-        var payload = { username, password, email, emailCode, phone, phoneCode };
+        var payload = { username, password, email, emailCode, phone, phoneCode, regCode };
       }
       const data = await api(state.authMode === 'login' ? '/api/login' : '/api/register', { method: 'POST', body: payload || { username, password } });
       if (data.twofa) {
@@ -1910,6 +1925,7 @@
               '<button class="mini" data-save type="button">保存</button></div>';
           }).join('') +
           '<div id="smtpBox" style="margin-top:14px"></div>' +
+          '<div id="regCodeBox" style="margin-top:14px"></div>' +
         '</div>'
       : '';
 
@@ -2149,6 +2165,7 @@
 
     bindTwofaCard();
     bindSmtpCard();
+    bindRegCodeCard();
 
     card.querySelectorAll('[data-cfg]').forEach((rowEl) => {
       const provider = rowEl.dataset.cfg;
@@ -2270,6 +2287,78 @@
     }).catch((err) => {
       box.innerHTML = '<p class="hint">邮箱服务配置读取失败：' + esc(err.message) + '</p>';
     });
+  }
+
+  function bindRegCodeCard() {
+    const box = $('regCodeBox');
+    if (!box) return;
+    const load = () => api('/api/admin/regcodes').then((d) => {
+      const unused = (d.codes || []).filter((c) => !c.usedBy);
+      const used = (d.codes || []).filter((c) => c.usedBy);
+      box.innerHTML =
+        '<h4 style="margin:0 0 6px;font-size:14px">注册授权码（一码一人）</h4>' +
+        '<p class="cfg-tip">开启后注册必须填一个没用过的授权码，注册成功这个码就归那个账号，一个码只能注册一个人；关掉就是谁都能注册。<br>当前：<b>' +
+          (d.requireCode ? '需要授权码' : '不需要授权码') + '</b>　共 ' + d.total + ' 个，未用 <b>' + d.unused + '</b> 个。</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center">' +
+          '<input id="rcCount" type="text" style="width:64px" value="5" />' +
+          '<button class="mini" id="rcGen" type="button">生成</button>' +
+          '<button class="mini" id="rcToggle" type="button">' + (d.requireCode ? '改为不需要' : '改为需要') + '</button>' +
+          '<button class="mini ghost" id="rcCopy" type="button">复制未用的码</button>' +
+        '</div>' +
+        (unused.length
+          ? unused.map((c) => '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)">' +
+              '<code style="font-size:13px">' + esc(c.code) + '</code>' +
+              '<button class="mini ghost" data-revoke="' + esc(c.code) + '" type="button">删除</button></div>').join('')
+          : '<p class="hint">还没有未使用的授权码，点「生成」来一批。</p>') +
+        (used.length
+          ? '<p class="hint" style="margin-top:8px">已用 ' + used.length + ' 个：' +
+            used.slice(0, 20).map((c) => esc(c.code) + ' → ' + esc(c.usedByName || '?')).join('，') +
+            (used.length > 20 ? ' …' : '') + '</p>'
+          : '');
+
+      $('rcGen').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const n = Math.max(1, Math.min(50, parseInt($('rcCount').value, 10) || 5));
+          const d2 = await api('/api/admin/regcodes/generate', { method: 'POST', body: { count: n } });
+          toast('生成了 ' + d2.codes.length + ' 个授权码', 'ok');
+          await load();
+        } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+      });
+
+      $('rcToggle').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const d2 = await api('/api/admin/regcodes/require', { method: 'POST', body: { requireCode: !d.requireCode } });
+          toast(d2.requireCode ? '注册现在需要授权码' : '注册现在不需要授权码', 'ok');
+          await load();
+        } catch (err) { toast(err.message, 'err'); btn.disabled = false; }
+      });
+
+      $('rcCopy').addEventListener('click', async () => {
+        const text = unused.map((c) => c.code).join('\n');
+        if (!text) return toast('没有未使用的授权码可复制', 'err');
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('已复制 ' + unused.length + ' 个授权码', 'ok');
+        } catch (err) { toast('复制失败，手动选中复制吧', 'err'); }
+      });
+
+      box.querySelectorAll('[data-revoke]').forEach((el) => {
+        el.addEventListener('click', async () => {
+          el.disabled = true;
+          try {
+            await api('/api/admin/regcodes/revoke', { method: 'POST', body: { code: el.dataset.revoke } });
+            toast('已删除', 'ok');
+            await load();
+          } catch (err) { toast(err.message, 'err'); el.disabled = false; }
+        });
+      });
+    });
+    box.innerHTML = '<p class="cfg-tip">读取注册授权码…</p>';
+    load().catch((err) => { box.innerHTML = '<p class="hint">读取失败：' + esc(err.message) + '</p>'; });
   }
 
   function openBindEmail() {
