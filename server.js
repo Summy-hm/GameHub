@@ -1635,8 +1635,8 @@ function genRegCode() {
 }
 
 function regRequireCode() {
-  const reg = (db.settings && db.settings.register) || {};
-  return reg.requireCode !== false;
+  /* 服务授权码只要求填，不再做站长侧配置；真正的门是邮箱验证码 */
+  return true;
 }
 
 function findRegCode(v) {
@@ -1687,7 +1687,7 @@ async function handleApi(req, res, pathname) {
     /* 服务授权码：内容随意，只要求填。真正的门是邮箱验证码——码收到才算通过 */
     const needCode = regRequireCode();
     const codeText = String(body.regCode || '').trim();
-    if (needCode && !normRegCode(codeText)) {
+    if (needCode && !codeText) {
       return sendJSON(res, 400, { ok: false, message: '填一下注册邮箱后的服务授权码' });
     }
     /* 邮箱：格式 + 白名单 + 未被占用 + 验证码 */
@@ -2121,61 +2121,6 @@ async function handleApi(req, res, pathname) {
     };
     saveDB();
     return sendJSON(res, 200, { ok: true, ready: !!(db.settings.oauth[provider].clientId && db.settings.oauth[provider].clientSecret) });
-  }
-
-  /* ---- 管理员：注册授权码 ---- */
-  if (pathname === '/api/admin/regcodes' && method === 'GET') {
-    const viewer = getSessionUser(req);
-    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
-    const list = db.regCodes.map((r) => ({
-      code: r.code, usedBy: r.usedBy || '', usedByName: r.usedByName || '', usedAt: r.usedAt || '', createdAt: r.createdAt || ''
-    }));
-    const filled = db.users.filter((u) => u.regCode).map((u) => ({ username: u.username, regCode: u.regCode, at: u.regCodeAt || u.createdAt || '' }));
-    return sendJSON(res, 200, {
-      ok: true, requireCode: regRequireCode(), total: list.length,
-      filled,
-      unused: list.filter((r) => !r.usedBy).length,
-      codes: list.slice().sort((a, b) => (a.usedBy ? 1 : 0) - (b.usedBy ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)))
-    });
-  }
-
-  if (pathname === '/api/admin/regcodes/generate' && method === 'POST') {
-    const viewer = getSessionUser(req);
-    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
-    const body = await readBody(req);
-    let count = Number(body.count) || 5;
-    if (count < 1) count = 1;
-    if (count > 50) count = 50;
-    const made = [];
-    for (let i = 0; i < count; i++) {
-      const code = genRegCode();
-      db.regCodes.push({ code, createdAt: nowISO(), createdBy: viewer.username, usedBy: '', usedByName: '', usedAt: '' });
-      made.push(code);
-    }
-    saveDB();
-    return sendJSON(res, 200, { ok: true, codes: made, total: db.regCodes.length });
-  }
-
-  if (pathname === '/api/admin/regcodes/revoke' && method === 'POST') {
-    const viewer = getSessionUser(req);
-    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
-    const body = await readBody(req);
-    const rc = findRegCode(body.code);
-    if (!rc) return sendJSON(res, 404, { ok: false, message: '没找到这个授权码' });
-    if (rc.usedBy) return sendJSON(res, 400, { ok: false, message: '这个码已经用掉了，删掉会影响追溯，不能删' });
-    db.regCodes = db.regCodes.filter((r) => r !== rc);
-    saveDB();
-    return sendJSON(res, 200, { ok: true });
-  }
-
-  if (pathname === '/api/admin/regcodes/require' && method === 'POST') {
-    const viewer = getSessionUser(req);
-    if (!viewer || viewer.role !== 'admin') return sendJSON(res, 403, { ok: false, message: '没有权限' });
-    const body = await readBody(req);
-    db.settings = db.settings || {};
-    db.settings.register = Object.assign({}, db.settings.register, { requireCode: !!body.requireCode });
-    saveDB();
-    return sendJSON(res, 200, { ok: true, requireCode: regRequireCode() });
   }
 
   /* ---- 管理员：邮箱服务（SMTP）配置 ---- */
@@ -4845,20 +4790,6 @@ loadDB();
 })();
 ensureBuiltinAdmin();
 
-/* 首次启动没码时播种一批，避免「需要授权码但一个都没有」把注册锁死 */
-function ensureRegCodes() {
-  if (Array.isArray(db.regCodes) && db.regCodes.length) return;
-  db.regCodes = db.regCodes || [];
-  const made = [];
-  for (let i = 0; i < 10; i++) {
-    const code = genRegCode();
-    db.regCodes.push({ code, createdAt: nowISO(), createdBy: 'system', usedBy: '', usedByName: '', usedAt: '' });
-    made.push(code);
-  }
-  saveDB();
-  console.log('[regcodes] 已初始化 10 个注册授权码：' + made.join(' '));
-}
-ensureRegCodes();
 snapshotIfNeeded();
 
 const server = http.createServer((req, res) => {
