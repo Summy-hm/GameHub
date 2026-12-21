@@ -759,7 +759,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261221e';
+  const BUILD_TAG = '20261221f';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -2014,7 +2014,7 @@
       '<span class="state" id="twofaState">读取中…</span>' +
       '<span id="twofaActs"></span></div>';
 
-    return '<div class="acct-card">' +
+    return '<div class="acct-card" id="acctCard">' +
       '<h3>账号与安全</h3>' +
       '<p class="sub">绑定第三方账号和手机号后，下次可以直接用它们登录。开启登录验证后，登录还要再填一次手机上的验证码。</p>' +
       emailRow + phoneRow + pRows + twofaRow + adminCfg +
@@ -2206,7 +2206,8 @@
   }
 
   function bindAccountCard(me) {
-    const card = page.querySelector('.acct-card');
+    /* 页面上有两张 .acct-card（扫码卡在前），这里必须锁定账号卡本身 */
+    const card = page.querySelector('#acctCard') || page.querySelector('.acct-card');
     if (!card) return;
 
     card.querySelectorAll('[data-unbind]').forEach((btn) => {
