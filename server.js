@@ -40,7 +40,7 @@ const MAX_PENDING_CODES = 10;      // 未用兑换码最多囤 10 个
 const CODE_LEN = 10;               // 兑换码长度（base64 片段）
 
 /* ==================== 数据层 ==================== */
-let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} }, scanTokens: {}, scanSessions: {}, loginTickets: {}, regCodes: [] };
+let db = { users: [], games: [], reports: [], orgs: [], pulls: [], seq: 0, aliases: {}, settings: { oauth: {} }, scanTokens: {}, scanSessions: {}, loginTickets: {}, regCodes: [], regTickets: {} };
 
 function normalizeUser(u) {
   const merged = Object.assign(
@@ -130,7 +130,8 @@ function readDBFile(file) {
     regCodes: Array.isArray(parsed.regCodes) ? parsed.regCodes : [],
     scanTokens: parsed.scanTokens || {},
     scanSessions: parsed.scanSessions || {},
-    loginTickets: parsed.loginTickets || {}
+    loginTickets: parsed.loginTickets || {},
+    regTickets: parsed.regTickets || {}
   };
 }
 
@@ -1554,6 +1555,19 @@ function smtpSend(cfg, to, subject, body) {
   });
 }
 
+/* 账号还没设置服务授权码：先卡住，给一张 5 分钟的补码票，填完才发会话 */
+function regCodeGate(user, req, res, extra) {
+  if (user.regCode) return false;
+  db.regTickets = db.regTickets || {};
+  /* 清掉过期的票 */
+  Object.keys(db.regTickets).forEach((k) => { if (db.regTickets[k].exp < Date.now()) delete db.regTickets[k]; });
+  const t = crypto.randomBytes(16).toString('hex');
+  db.regTickets[t] = { userId: user.id, exp: Date.now() + 300e3 };
+  saveDB();
+  sendJSON(res, 200, Object.assign({ ok: true, needRegCode: true, ticket: t, username: user.username }, extra || {}));
+  return true;
+}
+
 /* 登录收尾：启用了验证码就走第二步，否则直接发会话 */
 function finishLoginFor(user, req, res, extra) {
   const more = extra || {};
@@ -2263,7 +2277,26 @@ async function handleApi(req, res, pathname) {
       created = true;
     }
     EMAIL_CODES.delete(email);
+    if (regCodeGate(user, req, res, created ? { created: true } : null)) return;
     return finishLoginFor(user, req, res, created ? { created: true, username: user.username } : null);
+  }
+
+  /* 补服务授权码（登录时被卡住后用补码票提交） */
+  if (pathname === '/api/auth/regcode' && method === 'POST') {
+    const body = await readBody(req);
+    const t = String(body.ticket || '');
+    db.regTickets = db.regTickets || {};
+    const rec = db.regTickets[t];
+    if (!rec || rec.exp < Date.now()) return sendJSON(res, 410, { ok: false, message: '这一步过期了，重新登录一次' });
+    const user = db.users.find((u) => u.id === rec.userId);
+    if (!user) return sendJSON(res, 404, { ok: false, message: '账号不存在' });
+    const codeText = String(body.regCode || '').trim();
+    if (!codeText) return sendJSON(res, 400, { ok: false, message: '填一下注册邮箱后的服务授权码' });
+    user.regCode = codeText;
+    user.regCodeAt = nowISO();
+    delete db.regTickets[t];
+    saveDB();
+    return finishLoginFor(user, req, res);
   }
 
   /* 绑定 / 换绑邮箱 */
@@ -2381,6 +2414,7 @@ async function handleApi(req, res, pathname) {
       saveDB();
       return sendJSON(res, 200, { ok: true, twofa: true, ticket, methods: { code: true, qr: true, recovery: !!user.twofa.recovery } });
     }
+    if (regCodeGate(user, req, res)) return;
     return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
       'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
     });
@@ -4816,6 +4850,20 @@ loadDB();
   if (changed) saveDB();
 })();
 ensureBuiltinAdmin();
+
+/* 存量账号没有服务授权码的，启动时补一个（内容随意，只为「所有用户都有」） */
+function ensureUserRegCodes() {
+  let changed = 0;
+  db.users.forEach((u) => {
+    if (!u.regCode) {
+      u.regCode = genRegCode();
+      u.regCodeAt = nowISO();
+      changed += 1;
+    }
+  });
+  if (changed) { saveDB(); console.log('[regcode] 给 ' + changed + ' 个存量账号补了服务授权码'); }
+}
+ensureUserRegCodes();
 
 snapshotIfNeeded();
 
