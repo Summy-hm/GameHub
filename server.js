@@ -1541,7 +1541,15 @@ function smtpSend(cfg, to, subject, body) {
         await expect(['354'], 'DATA');
 
         const b64 = Buffer.from(body, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
-        send('From: ' + cfg.from + '\r\nTo: ' + to + '\r\nSubject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=\r\n' +
+        const dom = (cfg.from.split('@')[1] || 'gamehub.local').trim();
+        const msgId = '<' + crypto.randomBytes(12).toString('hex') + '.' + Date.now() + '@' + dom + '>';
+        send('From: =?UTF-8?B?' + Buffer.from('GameHub').toString('base64') + '?= <' + cfg.from + '>\r\n' +
+          'To: <' + to + '>\r\n' +
+          'Subject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=\r\n' +
+          'Date: ' + new Date().toUTCString() + '\r\n' +
+          'Message-ID: ' + msgId + '\r\n' +
+          'Reply-To: <' + cfg.from + '>\r\n' +
+          'X-Mailer: GameHub\r\n' +
           'MIME-Version: 1.0\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n' +
           b64 + '\r\n.\r\n');
         await expect(['250'], '投递');
@@ -1599,16 +1607,19 @@ function smtpFriendly(raw) {
 
 async function sendEmailCode(email, code, purpose) {
   const cfg = smtpConfig();
-  const subject = 'GameHub 账号验证码（5 分钟内有效）';
+  const subject = 'GameHub 账号确认信息（5 分钟内有效）';
   const body =
-    '你好，\n\n' +
-    '你在 GameHub（独立游戏发布平台）' +
-    (purpose === 'register' ? '注册账号' : purpose === 'bind' ? '绑定邮箱' : '用邮箱登录') +
-    '，本次验证码是：\n\n' +
-    '    ' + code + '\n\n' +
-    '验证码 5 分钟内有效，只能使用一次。\n' +
-    '如果不是你本人操作，说明有人填错了邮箱，直接忽略这封邮件即可，你的邮箱不会被使用。\n\n' +
-    'GameHub';
+    '你好：\n\n' +
+    '这是一封来自 GameHub 的账号通知。有人正在' +
+    (purpose === 'register' ? '用这个邮箱注册 GameHub 账号' : purpose === 'bind' ? '把邮箱绑定到 GameHub 账号' : '用这个邮箱登录 GameHub') +
+    '，' +
+    '本次确认码为：' + code + '\n\n' +
+    '说明：\n' +
+    '1. 确认码 5 分钟内有效，只能输入一次。\n' +
+    '2. 请勿把确认码转发给任何人，GameHub 不会向你索要它。\n' +
+    '3. 如果不是你本人操作，说明有人误填了你的邮箱，忽略并删除这封邮件即可，' +
+    '你的邮箱不会被占用，账号也不会被创建。\n\n' +
+    '—— GameHub 独立游戏发布平台（自动发出，无需回复）';
   if (!cfg.ready) return { sent: false, dev: true };
   const r = await smtpSend(cfg, email, subject, body);
   return { sent: r.ok, dev: false, error: r.error };
