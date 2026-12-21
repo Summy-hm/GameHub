@@ -759,7 +759,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261221b';
+  const BUILD_TAG = '20261221c';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1145,6 +1145,30 @@
     e.preventDefault();
     const errBox = $('authError');
     errBox.classList.remove('show');
+    if (state.authMode === 'login' && state.loginMethod === 'email') {
+      const email = ($('lgEmail').value || '').trim();
+      const code = ($('lgCode').value || '').replace(/\D/g, '');
+      if (!email) return (errBox.textContent = '请填写邮箱', errBox.classList.add('show'));
+      if (code.length !== 6) return (errBox.textContent = '填邮箱收到的 6 位验证码', errBox.classList.add('show'));
+      const btnE = $('authSubmit');
+      btnE.disabled = true;
+      btnE.textContent = '登录中…';
+      try {
+        const d = await api('/api/email/login', { method: 'POST', body: { email, code } });
+        if (d.twofa) { showTwofa(d.ticket, d.methods || {}); return; }
+        if (d.created) toast('这个邮箱还没有账号，已自动创建：' + (d.username || ''), 'ok');
+        state.user = d.user;
+        $('authForm').reset();
+        await enterApp();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+      } finally {
+        btnE.disabled = false;
+        btnE.textContent = '邮箱验证码登录';
+      }
+      return;
+    }
     const username = $('username').value.trim();
     const password = $('password').value;
     if (!username) return (errBox.textContent = '请填写账号名', errBox.classList.add('show'));
