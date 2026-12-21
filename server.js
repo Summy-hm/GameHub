@@ -1555,18 +1555,19 @@ function smtpSend(cfg, to, subject, body) {
 }
 
 /* 登录收尾：启用了验证码就走第二步，否则直接发会话 */
-function finishLoginFor(user, req, res) {
+function finishLoginFor(user, req, res, extra) {
+  const more = extra || {};
   if (user.twofa && user.twofa.enabled) {
     twofaCleanup();
     const ticket = crypto.randomBytes(16).toString('hex');
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     db.loginTickets[ticket] = { userId: user.id, code, exp: Date.now() + LOGIN_TICKET_TTL, attempts: 0, used: false };
     saveDB();
-    return sendJSON(res, 200, { ok: true, twofa: true, ticket, methods: { code: true, qr: true, recovery: !!user.twofa.recovery } });
+    return sendJSON(res, 200, Object.assign({ ok: true, twofa: true, ticket, methods: { code: true, qr: true, recovery: !!user.twofa.recovery } }, more));
   }
   user.lastLoginAt = now();
   saveDB();
-  return sendJSON(res, 200, { ok: true, user: publicUser(user) }, {
+  return sendJSON(res, 200, Object.assign({ ok: true, user: publicUser(user) }, more), {
     'Set-Cookie': sessionCookie(req, createSessionToken(user.id), SESSION_TTL / 1000)
   });
 }
@@ -1637,6 +1638,21 @@ function genRegCode() {
 function regRequireCode() {
   /* 服务授权码只要求填，不再做站长侧配置；真正的门是邮箱验证码 */
   return true;
+}
+
+/* 邮箱验证码登录时自动建号：拿邮箱前缀当账号名，重名自动加序号 */
+function autoUsername(email) {
+  const dom = String(email || '').split('@')[1] || 'mail';
+  let base = String(email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9_\u4e00-\u9fa5]/g, '');
+  if (base.length < 3) base = (base + dom.replace(/[^a-z0-9]/g, '')).slice(0, 16) || 'player';
+  base = base.slice(0, 16) || 'player';
+  let name = base;
+  let i = 1;
+  while (db.users.some((u) => u.username.toLowerCase() === name.toLowerCase())) {
+    name = base.slice(0, 14) + i;
+    i += 1;
+  }
+  return name;
 }
 
 function findRegCode(v) {
@@ -2192,7 +2208,7 @@ async function handleApi(req, res, pathname) {
     if (!emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: EMAIL_HINT });
     const owner = emailLookup(email);
     if (purpose === 'register' && owner) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经注册过了，直接登录' });
-    if (purpose === 'login' && !owner) return sendJSON(res, 404, { ok: false, message: '这个邮箱还没注册，先去注册' });
+    /* login 目的不再要求邮箱已注册：第一次用邮箱验证码登录会自动建号 */
     if (purpose === 'bind') {
       if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
       if (owner && owner.id !== viewer.id) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经绑定到别的账号了' });
@@ -2233,10 +2249,21 @@ async function handleApi(req, res, pathname) {
     if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码过期了，重新获取' });
     if (rec.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取验证码' }); }
     if (rec.code !== code) { rec.tries += 1; return sendJSON(res, 400, { ok: false, message: '验证码不对' }); }
-    const user = emailLookup(email);
-    if (!user) return sendJSON(res, 404, { ok: false, message: '这个邮箱还没注册' });
+    let user = emailLookup(email);
+    let created = false;
+    if (!user) {
+      const { salt, hash } = hashPassword(crypto.randomBytes(18).toString('hex'));
+      user = normalizeUser({
+        id: uid(), username: autoUsername(email), salt, hash,
+        role: db.users.length === 0 ? 'admin' : 'user',
+        createdAt: nowISO(), email
+      });
+      ensureCodes(user);
+      db.users.push(user);
+      created = true;
+    }
     EMAIL_CODES.delete(email);
-    return finishLoginFor(user, req, res);
+    return finishLoginFor(user, req, res, created ? { created: true, username: user.username } : null);
   }
 
   /* 绑定 / 换绑邮箱 */
