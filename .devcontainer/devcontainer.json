@@ -1,0 +1,19 @@
+{
+  "name": "GameHub",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-20-bookworm",
+  "features": {},
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": {
+      "label": "GameHub",
+      "onAutoForward": "openPreview",
+      "visibility": "public"
+    }
+  },
+  "containerEnv": {
+    "PORT": "3000"
+  },
+  "postCreateCommand": "node -v && npm -v",
+  "postStartCommand": "pkill -f 'node server.js' || true; nohup env PORT=3000 node server.js > /tmp/gamehub.log 2>&1 & sleep 1; tail -n 5 /tmp/gamehub.log",
+  "postAttachCommand": "echo 'GameHub 已启动：http://localhost:3000（端口 3000 已转发）'"
+}
