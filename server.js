@@ -2247,13 +2247,14 @@ async function handleApi(req, res, pathname) {
     if (!emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: EMAIL_HINT });
     const owner = emailLookup(email);
     if (purpose === 'register' && owner) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经注册过了，直接登录' });
-    /* 没填服务授权码就不发验证码：注册一定要；邮箱验证码登录时，只有这个邮箱还没注册才要 */
+    /* 服务授权码是发信的前置凭证：没有它直接拒绝，连发信服务器都不会去连。
+       唯一例外是 purpose=regcode —— 那一步本来就是在给账号补授权码，凭登录时发的 5 分钟票据取验证码。 */
     const regCodeIn = String(body.regCode || '').trim();
-    if (purpose === 'register' && !regCodeIn) {
-      return sendJSON(res, 400, { ok: false, needRegCode: true, message: '先填「服务授权码」（注册邮箱后的服务授权码），没填就不发验证码' });
-    }
-    if (purpose === 'login' && !owner && !regCodeIn) {
-      return sendJSON(res, 400, { ok: false, needRegCode: true, unregistered: true, message: '这个邮箱还没注册：先填「注册邮箱后的服务授权码」，填了才发验证码' });
+    if (purpose !== 'regcode' && !regCodeIn) {
+      return sendJSON(res, 400, {
+        ok: false, needRegCode: true,
+        message: '先填「服务授权码」（注册邮箱后的服务授权码）：没有它一个验证码都发不出去，服务器也不会连发信服务'
+      });
     }
     /* login 目的不再要求邮箱已注册：第一次用邮箱验证码登录会自动建号 */
     if (purpose === 'bind') {

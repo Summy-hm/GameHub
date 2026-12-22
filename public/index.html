@@ -764,7 +764,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261222b';
+  const BUILD_TAG = '20261222c';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1103,6 +1103,11 @@
   $('lgSend').addEventListener('click', async () => {
     const email = ($('lgEmail').value || '').trim();
     if (!email) return toast('先填已注册的邮箱', 'err');
+    if (!($('lgRegCode').value || '').trim()) {
+      $('lgRegCodeField').classList.remove('hidden');
+      $('lgRegCode').focus();
+      return toast('先填「服务授权码」：没有它验证码发不出去', 'err');
+    }
     $('lgSend').disabled = true;
     try {
       const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'login', regCode: ($('lgRegCode').value || '').trim() } });
@@ -2476,6 +2481,8 @@
     mask.innerHTML =
       '<div class="bp-box">' +
         '<h3>绑定 / 换绑邮箱</h3>' +
+        '<div class="field"><label>服务授权码</label>' +
+          '<input id="beRegCode" type="text" maxlength="64" placeholder="填这个账号上的服务授权码，没有它发不出验证码" autocomplete="off" /></div>' +
         '<div class="field"><label>邮箱</label><div class="phone-line">' +
           '<input id="beEmail" type="text" placeholder="139.com / 163.com / qq.com / outlook.com" />' +
           '<button class="btn btn-ghost" id="beSend" type="button">获取验证码</button></div></div>' +
@@ -2488,10 +2495,12 @@
     mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'beCancel') mask.remove(); });
     $('beSend').addEventListener('click', async () => {
       const email = $('beEmail').value.trim();
+      const regCode = ($('beRegCode').value || '').trim();
+      if (!regCode) return ($('beTip').textContent = '先填「服务授权码」：没有它验证码发不出去');
       if (!email) return ($('beTip').textContent = '先填邮箱');
       $('beSend').disabled = true;
       try {
-        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'bind' } });
+        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'bind', regCode } });
         $('beTip').textContent = d.message;
         if (d.dev && d.code) $('beCode').value = d.code;
       } catch (err) {
