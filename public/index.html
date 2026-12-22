@@ -764,7 +764,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261222a';
+  const BUILD_TAG = '20261222b';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1105,17 +1105,23 @@
     if (!email) return toast('先填已注册的邮箱', 'err');
     $('lgSend').disabled = true;
     try {
-      const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'login' } });
+      const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'login', regCode: ($('lgRegCode').value || '').trim() } });
       toast(d.message, 'ok');
       if (d.dev && d.code) $('lgCode').value = d.code;
       if (d.needRegCode) {
         $('lgRegCodeField').classList.remove('hidden');
-        $('lgRegCode').focus();
+        ($('lgRegCode').value ? $('lgCode') : $('lgRegCode')).focus();
       } else {
         $('lgRegCodeField').classList.add('hidden');
         $('lgRegCode').value = '';
       }
-    } catch (err) { toast(err.message, 'err'); }
+    } catch (err) {
+      toast(err.message, 'err');
+      if (/授权码/.test(err.message || '')) {
+        $('lgRegCodeField').classList.remove('hidden');
+        $('lgRegCode').focus();
+      }
+    }
     finally { setTimeout(() => { $('lgSend').disabled = false; }, 4000); }
   });
 
@@ -1131,10 +1137,12 @@
     const phoneBtn = $('regPhoneSend');
     if (mailBtn) mailBtn.addEventListener('click', async () => {
       const email = ($('regEmail').value || '').trim();
+      const regCodeVal = ($('regCode').value || '').trim();
       if (!email) return toast('先填邮箱', 'err');
+      if (!regCodeVal) return toast('先填「服务授权码」（注册邮箱后的服务授权码），没填不发验证码', 'err');
       mailBtn.disabled = true;
       try {
-        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'register' } });
+        const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'register', regCode: regCodeVal } });
         toast(d.message, d.dev ? 'ok' : 'ok');
         if (d.dev && d.code) $('regEmailCode').value = d.code;
       } catch (err) { toast(err.message, 'err'); }
@@ -1178,7 +1186,7 @@
           return;
         }
         if (d.twofa) { showTwofa(d.ticket, d.methods || {}); return; }
-        if (d.needRegCode) { openRegCodeGate(d.ticket, d.username || '', !!d.created); return; }
+        if (d.needRegCode) { openRegCodeGate(d.ticket, d.username || '', !!d.created, d.email || '', d.hasEmail !== false); return; }
         if (d.created) toast('这个邮箱还没有账号，已建号：' + (d.username || ''), 'ok');
         state.user = d.user;
         $('authForm').reset();
@@ -1226,7 +1234,7 @@
         return;
       }
       if (data.needRegCode) {
-        openRegCodeGate(data.ticket, data.username || '', false);
+        openRegCodeGate(data.ticket, data.username || '', false, data.email || '', data.hasEmail !== false);
         return;
       }
       state.user = data.user;
@@ -2392,38 +2400,64 @@
     });
   }
 
-  function openRegCodeGate(ticket, username, created) {
+  function openRegCodeGate(ticket, username, created, email, hasEmail) {
     let mask = document.getElementById('rcGate');
     if (mask) mask.remove();
     mask = document.createElement('div');
     mask.id = 'rcGate';
     mask.className = 'pv-mask on';
     mask.style.backdropFilter = 'none';
+    const mail = email || '';
     mask.innerHTML =
       '<div class="bp-box">' +
         '<h3>还差一步：补上服务授权码</h3>' +
         '<p class="hint" style="margin:0 0 10px">' +
           (created ? '已为 ' + esc(username || '这个邮箱') + ' 自动建好账号，' : '') +
-          '这个账号还没有服务授权码，填一个才能进站。内容随意（自己记着就行），会记在账号上。</p>' +
+          '这个账号还没有服务授权码。授权码内容由你定（随便写、不能空），但必须用这个账号的邮箱收一次验证码来确认——验证通过它才算有效，收不到码就等于没设。</p>' +
         '<div class="field"><label>服务授权码</label>' +
-          '<input id="rcGateInput" type="text" maxlength="64" placeholder="注册邮箱后的服务授权码（随便填，不能空）" autocomplete="off" /></div>' +
+          '<input id="rcGateInput" type="text" maxlength="64" placeholder="注册邮箱后的服务授权码（内容随意，不能空）" autocomplete="off" /></div>' +
+        (hasEmail ?
+          '<div class="field"><label>邮箱验证码</label>' +
+            '<div class="phone-line">' +
+              '<input id="rcGateCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code" />' +
+              '<button class="btn btn-ghost" id="rcGateSend" type="button">获取验证码</button>' +
+            '</div>' +
+            '<p class="hint">发到 ' + esc(mail) + '，5 分钟内有效；填对了授权码才生效。</p>' +
+          '</div>'
+        : '<p class="hint" style="color:#ff8fa4">这个账号还没绑邮箱：授权码要用邮箱验证码验证，没邮箱就设不了，也就进不去。请联系站长给账号补一个邮箱。</p>') +
         '<p class="hint" id="rcGateTip"></p>' +
-        '<div class="bp-acts"><button class="btn btn-primary" id="rcGateOk" type="button">保存并进入</button></div>' +
+        '<div class="bp-acts"><button class="btn btn-primary" id="rcGateOk" type="button">验证并进入</button></div>' +
       '</div>';
     document.body.appendChild(mask);
     $('rcGateInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('rcGateOk').click(); });
+    if (hasEmail) {
+      $('rcGateSend').addEventListener('click', async () => {
+        $('rcGateSend').disabled = true;
+        try {
+          const d = await api('/api/email/code', { method: 'POST', body: { purpose: 'regcode', ticket } });
+          if (d.dev && d.code) { $('rcGateCode').value = d.code; }
+          $('rcGateTip').textContent = d.message || '验证码已发出';
+          $('rcGateCode').focus();
+        } catch (err) {
+          $('rcGateTip').textContent = err.message;
+        } finally { setTimeout(() => { const b = $('rcGateSend'); if (b) b.disabled = false; }, 4000); }
+      });
+    }
     $('rcGateOk').addEventListener('click', async () => {
       const v = ($('rcGateInput').value || '').trim();
-      if (!v) return ($('rcGateTip').textContent = '不能空着，随便写一个也行');
+      if (!v) return ($('rcGateTip').textContent = '授权码不能空着，随便写一个也行');
+      if (!hasEmail) return ($('rcGateTip').textContent = '这个账号没有邮箱，授权码无法验证，先联系站长补邮箱');
+      const code = ($('rcGateCode').value || '').replace(/\D/g, '');
+      if (code.length !== 6) return ($('rcGateTip').textContent = '先点「获取验证码」，把收到的 6 位码填进来');
       const btn = $('rcGateOk');
       btn.disabled = true;
       try {
-        const d = await api('/api/auth/regcode', { method: 'POST', body: { ticket, regCode: v } });
+        const d = await api('/api/auth/regcode', { method: 'POST', body: { ticket, regCode: v, code } });
         if (d.twofa) { mask.remove(); showTwofa(d.ticket, d.methods || {}); return; }
         mask.remove();
         state.user = d.user;
         await enterApp();
-        toast('服务授权码已记在这个账号上', 'ok');
+        toast('服务授权码已验证通过，记在这个账号上了', 'ok');
       } catch (err) {
         $('rcGateTip').textContent = err.message;
         btn.disabled = false;

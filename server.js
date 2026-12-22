@@ -1572,7 +1572,7 @@ function regCodeGate(user, req, res, extra) {
   const t = crypto.randomBytes(16).toString('hex');
   db.regTickets[t] = { userId: user.id, exp: Date.now() + 300e3 };
   saveDB();
-  sendJSON(res, 200, Object.assign({ ok: true, needRegCode: true, ticket: t, username: user.username }, extra || {}));
+  sendJSON(res, 200, Object.assign({ ok: true, needRegCode: true, ticket: t, username: user.username, email: user.email ? maskEmail(user.email) : '', hasEmail: !!user.email }, extra || {}));
   return true;
 }
 
@@ -1611,7 +1611,10 @@ async function sendEmailCode(email, code, purpose) {
   const body =
     '你好：\n\n' +
     '这是一封来自 GameHub 的账号通知。有人正在' +
-    (purpose === 'register' ? '用这个邮箱注册 GameHub 账号' : purpose === 'bind' ? '把邮箱绑定到 GameHub 账号' : '用这个邮箱登录 GameHub') +
+    (purpose === 'register' ? '用这个邮箱注册 GameHub 账号'
+      : purpose === 'bind' ? '把邮箱绑定到 GameHub 账号'
+      : purpose === 'regcode' ? '给账号设置服务授权码（设置前必须先用这个邮箱验证一次）'
+      : '用这个邮箱登录 GameHub') +
     '，' +
     '本次确认码为：' + code + '\n\n' +
     '说明：\n' +
@@ -2226,13 +2229,32 @@ async function handleApi(req, res, pathname) {
   if (pathname === '/api/email/code' && method === 'POST') {
     if (!hit('email:' + clientIP(req), 8, 600e3)) return sendJSON(res, 429, { ok: false, message: '获取太频繁，等几分钟再试' });
     const body = await readBody(req);
-    const email = normEmail(body.email);
+    let email = normEmail(body.email);
     const purpose = String(body.purpose || 'register');
     const viewer = getSessionUser(req);
+    /* 补授权码：邮箱由补码票决定，用户不用再填，也防止把码发到别人的邮箱 */
+    let regUser = null;
+    if (purpose === 'regcode') {
+      db.regTickets = db.regTickets || {};
+      const rt = db.regTickets[String(body.ticket || '')];
+      if (!rt || rt.exp < Date.now()) return sendJSON(res, 410, { ok: false, message: '这一步过期了，重新登录一次' });
+      regUser = db.users.find((u) => u.id === rt.userId);
+      if (!regUser) return sendJSON(res, 404, { ok: false, message: '账号不存在' });
+      if (!regUser.email) return sendJSON(res, 400, { ok: false, message: '这个账号还没绑邮箱：授权码要用邮箱验证码验证，得先绑邮箱' });
+      email = normEmail(regUser.email);
+    }
     if (!EMAIL_RE.test(email)) return sendJSON(res, 400, { ok: false, message: '邮箱格式不对' });
     if (!emailDomainOk(email)) return sendJSON(res, 400, { ok: false, message: EMAIL_HINT });
     const owner = emailLookup(email);
     if (purpose === 'register' && owner) return sendJSON(res, 409, { ok: false, message: '这个邮箱已经注册过了，直接登录' });
+    /* 没填服务授权码就不发验证码：注册一定要；邮箱验证码登录时，只有这个邮箱还没注册才要 */
+    const regCodeIn = String(body.regCode || '').trim();
+    if (purpose === 'register' && !regCodeIn) {
+      return sendJSON(res, 400, { ok: false, needRegCode: true, message: '先填「服务授权码」（注册邮箱后的服务授权码），没填就不发验证码' });
+    }
+    if (purpose === 'login' && !owner && !regCodeIn) {
+      return sendJSON(res, 400, { ok: false, needRegCode: true, unregistered: true, message: '这个邮箱还没注册：先填「注册邮箱后的服务授权码」，填了才发验证码' });
+    }
     /* login 目的不再要求邮箱已注册：第一次用邮箱验证码登录会自动建号 */
     if (purpose === 'bind') {
       if (!viewer) return sendJSON(res, 401, { ok: false, message: '请先登录' });
@@ -2250,7 +2272,7 @@ async function handleApi(req, res, pathname) {
     const needRegCode = purpose === 'login' && !owner;
     const extra = needRegCode ? { needRegCode: true, unregistered: true } : {};
     const code = String(crypto.randomInt(100000, 1000000));
-    EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : '', sentAt: now() });
+    EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : (regUser ? regUser.id : ''), sentAt: now() });
     const r = await sendEmailCode(email, code, purpose);
     if (r.sent) {
       return sendJSON(res, 200, Object.assign({ ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' + (needRegCode ? '；这个邮箱还没注册，登录前要设置服务授权码' : '') }, extra));
@@ -2316,8 +2338,21 @@ async function handleApi(req, res, pathname) {
     if (!user) return sendJSON(res, 404, { ok: false, message: '账号不存在' });
     const codeText = String(body.regCode || '').trim();
     if (!codeText) return sendJSON(res, 400, { ok: false, message: '填一下注册邮箱后的服务授权码' });
+    /* 授权码必须经过邮箱验证才生效：没收到/没填对验证码，这个授权码就当没设过 */
+    if (!user.email) return sendJSON(res, 400, { ok: false, message: '这个账号还没绑邮箱：授权码要用邮箱验证码验证，得先绑邮箱' });
+    const mailRec = EMAIL_CODES.get(normEmail(user.email));
+    if (!mailRec || mailRec.purpose !== 'regcode' || mailRec.userId !== user.id || mailRec.exp < now()) {
+      return sendJSON(res, 400, { ok: false, message: '先点「获取验证码」，把发到这个邮箱的 6 位码填进来，授权码验证通过了才生效' });
+    }
+    if (mailRec.tries >= 5) { EMAIL_CODES.delete(normEmail(user.email)); return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取验证码' }); }
+    if (mailRec.code !== String(body.code || '').replace(/\D/g, '')) {
+      mailRec.tries += 1;
+      return sendJSON(res, 400, { ok: false, message: '邮箱验证码不对，授权码还没有生效' });
+    }
+    EMAIL_CODES.delete(normEmail(user.email));
     user.regCode = codeText;
     user.regCodeAt = nowISO();
+    user.regCodeVerifiedAt = nowISO();
     delete db.regTickets[t];
     saveDB();
     return finishLoginFor(user, req, res);
