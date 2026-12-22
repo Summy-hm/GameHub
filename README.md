@@ -1,5 +1,10 @@
 # GameHub v2 · 独立游戏发布平台
 
+
+**线上地址**：https://gamehub-10g3r3iy.maozi.io/　｜　**GitHub Pages 静态预览**：https://summy-hm.github.io/GameHub/
+
+> Pages 只能托管静态文件：页面可以打开看，但登录、发布、评论这些都要 `server.js` 后端，预览页底部有提示。真要跑起来用 `node server.js` 或上面的完整站点。
+
 Node.js 原生服务，零第三方依赖（只用内置模块），不需要 `npm install`。
 
 ```bash
