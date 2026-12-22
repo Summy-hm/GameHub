@@ -17,8 +17,8 @@ node server.js        # 默认 http://localhost:3000，PORT 可覆盖
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Summy-hm/GameHub?quickstart=1)
 
-- 容器起来后会自动执行 `node server.js`（`PORT=3000`），端口 3000 自动转发并设为公开
-- 在 Codespace 的「PORTS」面板里点那个地球图标，就是可分享的 `https://<name>-3000.app.github.dev/` 地址
+- 容器起来后会自动执行 `node server.js`（`PORT=3000`），日志在 `/tmp/gamehub.log`
+- 端口 3000 会自动转发，但默认**只有你自己能开**；要分享给别人：PORTS 面板里右键该端口 → Port Visibility → Public，然后复制 `https://<name>-3000.app.github.dev/`
 - 免费额度：个人账号每月约 120 核·时 + 15 GB 存储；空闲 30 分钟自动停，停掉期间链接不通
 - 想要 7×24 常驻，还是用容器平台（帽子云 / Fly.io / Render）或自己的服务器
 
