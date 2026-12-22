@@ -607,6 +607,11 @@
           <label for="lgCode">邮箱验证码</label>
           <input id="lgCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code" />
         </div>
+        <div class="field hidden" id="lgRegCodeField">
+          <label for="lgRegCode">注册邮箱后的服务授权码</label>
+          <input id="lgRegCode" type="text" placeholder="这个邮箱还没注册，填个授权码（内容随意，不能空）" autocomplete="off" spellcheck="false" />
+          <p class="hint">检测到这个邮箱还没有注册：先填服务授权码，填完自动建号并登录。内容随意，不能空。</p>
+        </div>
         <div class="field">
           <label for="username">账号名或邮箱</label>
           <input id="username" name="username" type="text" maxlength="64" placeholder="账号名，或注册邮箱（139/163/qq/outlook）" autocomplete="username" />
@@ -759,7 +764,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261221f';
+  const BUILD_TAG = '20261222a';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1057,6 +1062,7 @@
     $('password').closest('.field').classList.toggle('hidden', isEmail);
     $('lgEmailField').classList.toggle('hidden', !isEmail);
     $('lgCodeField').classList.toggle('hidden', !isEmail);
+    if (!isEmail) { $('lgRegCodeField').classList.add('hidden'); $('lgRegCode').value = ''; }
     $('authSubmit').textContent = isEmail ? '邮箱验证码登录' : '进入 GameHub';
     $('authError').classList.remove('show');
   }
@@ -1079,6 +1085,7 @@
     } else {
       $('lgEmailField').classList.add('hidden');
       $('lgCodeField').classList.add('hidden');
+      $('lgRegCodeField').classList.add('hidden');
       $('username').closest('.field').classList.remove('hidden');
       $('password').closest('.field').classList.remove('hidden');
       api('/api/register/mode').then((d) => {
@@ -1101,6 +1108,13 @@
       const d = await api('/api/email/code', { method: 'POST', body: { email, purpose: 'login' } });
       toast(d.message, 'ok');
       if (d.dev && d.code) $('lgCode').value = d.code;
+      if (d.needRegCode) {
+        $('lgRegCodeField').classList.remove('hidden');
+        $('lgRegCode').focus();
+      } else {
+        $('lgRegCodeField').classList.add('hidden');
+        $('lgRegCode').value = '';
+      }
     } catch (err) { toast(err.message, 'err'); }
     finally { setTimeout(() => { $('lgSend').disabled = false; }, 4000); }
   });
@@ -1148,16 +1162,24 @@
     if (state.authMode === 'login' && state.loginMethod === 'email') {
       const email = ($('lgEmail').value || '').trim();
       const code = ($('lgCode').value || '').replace(/\D/g, '');
+      const regCode = ($('lgRegCode').value || '').trim();
       if (!email) return (errBox.textContent = '请填写邮箱', errBox.classList.add('show'));
       if (code.length !== 6) return (errBox.textContent = '填邮箱收到的 6 位验证码', errBox.classList.add('show'));
       const btnE = $('authSubmit');
       btnE.disabled = true;
       btnE.textContent = '登录中…';
       try {
-        const d = await api('/api/email/login', { method: 'POST', body: { email, code } });
+        const d = await api('/api/email/login', { method: 'POST', body: { email, code, regCode } });
+        if (d.unregistered) {
+          $('lgRegCodeField').classList.remove('hidden');
+          errBox.textContent = d.message || '这个邮箱还没有账号，先填注册邮箱后的服务授权码';
+          errBox.classList.add('show');
+          $('lgRegCode').focus();
+          return;
+        }
         if (d.twofa) { showTwofa(d.ticket, d.methods || {}); return; }
         if (d.needRegCode) { openRegCodeGate(d.ticket, d.username || '', !!d.created); return; }
-        if (d.created) toast('这个邮箱还没有账号，已自动创建：' + (d.username || ''), 'ok');
+        if (d.created) toast('这个邮箱还没有账号，已建号：' + (d.username || ''), 'ok');
         state.user = d.user;
         $('authForm').reset();
         await enterApp();

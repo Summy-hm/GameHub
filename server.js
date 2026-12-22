@@ -2245,11 +2245,15 @@ async function handleApi(req, res, pathname) {
         message: '刚发过一封，还没到一分钟，先看看收件箱（也可能在垃圾邮件里）；邮箱服务商限制一分钟只能发一封'
       });
     }
+    /* 邮箱验证码登录：这个邮箱还没注册过的话，发码时就告诉前端“接下来要填服务授权码”，
+       前端提前把授权码输入框亮出来，登录时没有授权码不放行。 */
+    const needRegCode = purpose === 'login' && !owner;
+    const extra = needRegCode ? { needRegCode: true, unregistered: true } : {};
     const code = String(crypto.randomInt(100000, 1000000));
     EMAIL_CODES.set(email, { code, exp: now() + 300e3, purpose: purpose === 'bind' ? 'bind' : purpose, tries: 0, userId: viewer ? viewer.id : '', sentAt: now() });
     const r = await sendEmailCode(email, code, purpose);
     if (r.sent) {
-      return sendJSON(res, 200, { ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' });
+      return sendJSON(res, 200, Object.assign({ ok: true, sent: true, dev: false, message: '验证码已发到 ' + maskEmail(email) + '，5 分钟内有效' + (needRegCode ? '；这个邮箱还没注册，登录前要设置服务授权码' : '') }, extra));
     }
     if (!r.dev) {
       EMAIL_CODES.delete(email);
@@ -2258,10 +2262,10 @@ async function handleApi(req, res, pathname) {
         message: '验证码邮件没发出去：' + smtpFriendly(r.error) + '。稍后再试，或让站长在「账号与安全 → 邮箱服务」里检查配置'
       });
     }
-    return sendJSON(res, 200, {
+    return sendJSON(res, 200, Object.assign({
       ok: true, sent: false, dev: true, code,
-      message: '暂未配置邮箱服务，验证码直接给你：' + code + '（5 分钟内有效）'
-    });
+      message: '暂未配置邮箱服务，验证码直接给你：' + code + '（5 分钟内有效）' + (needRegCode ? '；这个邮箱还没注册，登录前要设置服务授权码' : '')
+    }, extra));
   }
 
   /* 邮箱 + 验证码登录（免密码） */
@@ -2273,9 +2277,17 @@ async function handleApi(req, res, pathname) {
     const rec = EMAIL_CODES.get(email);
     if (!rec || rec.exp < now()) return sendJSON(res, 400, { ok: false, message: '验证码过期了，重新获取' });
     if (rec.tries >= 5) { EMAIL_CODES.delete(email); return sendJSON(res, 429, { ok: false, message: '错太多次了，重新获取验证码' }); }
-    if (rec.code !== code) { rec.tries += 1; return sendJSON(res, 400, { ok: false, message: '验证码不对' }); }
+    if (!rec.verified && rec.code !== code) { rec.tries += 1; return sendJSON(res, 400, { ok: false, message: '验证码不对' }); }
     let user = emailLookup(email);
     let created = false;
+    const regCodeText = String(body.regCode || '').trim();
+    if (!user && !regCodeText) {
+      rec.verified = true;               /* 码已经验过，5 分钟内带授权码再来一次即可，不用重发 */
+      return sendJSON(res, 200, {
+        ok: true, needRegCode: true, unregistered: true, email: maskEmail(email),
+        message: '这个邮箱还没有账号：先设置「注册邮箱后的服务授权码」，填完自动建号并登录'
+      });
+    }
     if (!user) {
       const { salt, hash } = hashPassword(crypto.randomBytes(18).toString('hex'));
       user = normalizeUser({
@@ -2284,6 +2296,7 @@ async function handleApi(req, res, pathname) {
         createdAt: nowISO(), email
       });
       ensureCodes(user);
+      if (regCodeText) { user.regCode = regCodeText; user.regCodeAt = nowISO(); }
       db.users.push(user);
       created = true;
     }
