@@ -1,0 +1,12 @@
+services:
+  gamehub:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - SESSION_SECRET=please-change-this-to-a-random-string
+    restart: unless-stopped

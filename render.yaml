@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: gamehub
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: echo "zero dependencies - nothing to build"
+    startCommand: node server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # 持久盘挂载点；免费档没有磁盘，见 DEPLOY.md 说明
+      - key: DATA_DIR
+        value: /var/data
+      - key: SESSION_SECRET
+        generateValue: true
+    disk:
+      name: gamehub-data
+      mountPath: /var/data
+      sizeGB: 1

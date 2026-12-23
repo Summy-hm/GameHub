@@ -16,7 +16,10 @@ const { spawn, spawnSync } = require('child_process');
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
+// 数据目录：默认 ./data；托管平台（Render/Fly/Koyeb 等）把持久盘挂到任意路径后，
+// 用环境变量 DATA_DIR 指过去即可，代码不用改。
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const FILE_DIR = path.join(DATA_DIR, 'files');   // 上传后作为游戏入口的文件
 const BLOB_DIR = path.join(DATA_DIR, 'blob');    // 代码工作台上传的文件，短 ID 直链 /blob/<8hex>.<ext>
