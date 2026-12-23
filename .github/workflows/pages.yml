@@ -34,13 +34,22 @@ jobs:
           sed -i "s|'/#|'#|g" index.html play.html
           ls -la
 
+      - name: 注入静态兜底脚本（不改仓库源码）
+        run: |
+          cp tools/pages-demo.js _site/gh-demo.js
+          cd _site
+          for f in index.html play.html; do
+            python3 -c "import sys;f=sys.argv[1];s=open(f,encoding='utf-8').read();i=s.find('</head>');open(f,'w',encoding='utf-8').write(s[:i]+'<script src=\"gh-demo.js\"></script>'+s[i:] if i!=-1 else s)" "$f"
+          done
+          grep -c 'gh-demo.js' index.html play.html
+
       - name: 加一条静态预览提示（不改仓库源码）
         run: |
           cat > /tmp/banner.js <<'EOF'
           (function(){
             var b=document.createElement('div');
             b.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#1b2130;color:#cfe0ff;font:13px/1.5 system-ui,sans-serif;padding:10px 14px;border-top:1px solid #2c3752;text-align:center';
-            b.innerHTML='这是 GitHub Pages 静态预览：页面能看，但登录/发布/评论需要后端 server.js。完整站点：<a style="color:#7ab8ff" href="https://gamehub-10g3r3iy.maozi.io/">gamehub-10g3r3iy.maozi.io</a>';
+            b.innerHTML='GitHub Pages 静态预览：没有后端，作品数据为空，登录和发布不可用。完整站点：<a style="color:#7ab8ff" href="https://gamehub-10g3r3iy.maozi.io/">gamehub-10g3r3iy.maozi.io</a>';
             document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(b);});
           })();
           EOF
