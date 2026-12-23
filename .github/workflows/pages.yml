@@ -1,0 +1,79 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 组装静态站点
+        run: |
+          set -e
+          mkdir -p _site
+          cp -r public/. _site/
+          cd _site
+          # GitHub Pages 是子路径 /GameHub/，把根绝对路径改成相对，避免 404
+          sed -i 's|src="/qr.js"|src="qr.js"|g' index.html
+          sed -i 's|href="/play.html|href="play.html|g' index.html play.html
+          sed -i 's|href="/"|href="./"|g' index.html play.html
+          sed -i "s|href=\"/#|href=\"#|g" index.html play.html
+          sed -i "s|'/#|'#|g" index.html play.html
+          ls -la
+
+      - name: 注入静态兜底脚本（不改仓库源码）
+        run: |
+          cp tools/pages-demo.js _site/gh-demo.js
+          cd _site
+          for f in index.html play.html; do
+            python3 -c "import sys;f=sys.argv[1];s=open(f,encoding='utf-8').read();i=s.find('</head>');open(f,'w',encoding='utf-8').write(s[:i]+'<script src=\"gh-demo.js\"></script>'+s[i:] if i!=-1 else s)" "$f"
+          done
+          grep -c 'gh-demo.js' index.html play.html
+
+      - name: 加一条静态预览提示（不改仓库源码）
+        run: |
+          cat > /tmp/banner.js <<'EOF'
+          (function(){
+            var b=document.createElement('div');
+            b.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#1b2130;color:#cfe0ff;font:13px/1.5 system-ui,sans-serif;padding:10px 14px;border-top:1px solid #2c3752;text-align:center';
+            b.innerHTML='GitHub Pages 静态预览：没有后端，作品数据为空，登录和发布不可用。完整站点：<a style="color:#7ab8ff" href="https://gamehub-10g3r3iy.maozi.io/">gamehub-10g3r3iy.maozi.io</a>';
+            document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(b);});
+          })();
+          EOF
+          cd _site
+          python3 - <<'PY'
+          for f in ('index.html', 'play.html'):
+              s = open(f, encoding='utf-8').read()
+              i = s.rfind('</body>')
+              if i != -1:
+                  s = s[:i] + '<script src="pages-banner.js"></script>' + s[i:]
+                  open(f, 'w', encoding='utf-8').write(s)
+          PY
+          cp /tmp/banner.js pages-banner.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
