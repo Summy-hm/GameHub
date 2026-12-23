@@ -1,11 +1,9 @@
 # GameHub v2 · 独立游戏发布平台
 
 
-**线上地址**：https://gamehub-10g3r3iy.maozi.io/　｜　**GitHub Pages 静态预览**：https://summy-hm.github.io/GameHub/
+**线上地址**：https://gamehub-10g3r3iy.maozi.io/
 
-> 想部署到别的平台（Render / Railway / Fly.io / Koyeb / Zeabur / Sealos / 自己的 VPS / NAS…）：见 **[DEPLOY.md](DEPLOY.md)**，一行命令或一个 Blueprint 就能起来。判断标准只有两条——能跑常驻 `node server.js`、能给一块可写持久盘。
-
-> Pages 只能托管静态文件：页面可以打开看，但登录、发布、评论这些都要 `server.js` 后端，预览页底部有提示。真要跑起来用 `node server.js` 或上面的完整站点。
+**代码源只有一个**：Gitee `https://gitee.com/tot130/oh`（`main` 分支）。不依赖 GitHub，也不依赖任何单一平台。
 
 Node.js 原生服务，零第三方依赖（只用内置模块），不需要 `npm install`。
 
@@ -13,16 +11,18 @@ Node.js 原生服务，零第三方依赖（只用内置模块），不需要 `n
 node server.js        # 默认 http://localhost:3000，PORT 可覆盖
 ```
 
-## 在 GitHub 云端跑起来（Codespaces）
+## 部署到任意平台
 
-代码在 GitHub 上，用 Codespaces 就能直接在云端把后端也跑起来（不是 Pages 那种静态壳）：
+判断一个平台能不能完整跑起来，只有两条：**能跑常驻 `node server.js` 进程**、**能给一块可写持久盘**。满足这两条的平台一抓一大把——帽子云（现用）、Render、Railway、Fly.io、Koyeb、Zeabur、Sealos、Cloud Run、自己的 VPS、NAS……
 
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Summy-hm/GameHub?quickstart=1)
+拿代码的三种方式，都不经过 GitHub：
 
-- 容器起来后会自动执行 `node server.js`（`PORT=3000`），日志在 `/tmp/gamehub.log`
-- 端口 3000 会自动转发，但默认**只有你自己能开**；要分享给别人：PORTS 面板里右键该端口 → Port Visibility → Public，然后复制 `https://<name>-3000.app.github.dev/`
-- 免费额度：个人账号每月约 120 核·时 + 15 GB 存储；空闲 30 分钟自动停，停掉期间链接不通
-- 想要 7×24 常驻，还是用容器平台（帽子云 / Fly.io / Render）或自己的服务器
+1. **从 Gitee 拉**：平台支持「公开 Git 仓库 URL」就填 `https://gitee.com/tot130/oh.git`，分支 `main`
+2. **从本地推**：`fly deploy` / `railway up` / `gcloud run deploy --source .` 直接把当前目录打上去
+3. **用 Docker 镜像**：`docker build -t gamehub .`，任何支持镜像的平台拉起来，挂一块盘到 `/app/data`
+
+逐平台的命令和坑见 **[DEPLOY.md](DEPLOY.md)**。
+
 
 ## 这一版修掉的 24 个问题
 
