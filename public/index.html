@@ -106,6 +106,18 @@
   .tabs button{flex:1;padding:11px 0;border:0;border-radius:10px;background:transparent;color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
   .tabs button.active{background:linear-gradient(135deg,var(--accent),#5b6cff);color:#fff;box-shadow:0 8px 22px rgba(124,92,255,.35)}
   .field{margin-bottom:16px}
+  .lbl-line{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+  .lbl-line label{margin-bottom:0!important}
+  .i-btn{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;padding:0;
+    border-radius:50%;border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.06);
+    color:#c9d4ea;font-size:11px;line-height:1;font-style:normal;cursor:pointer;flex:0 0 auto}
+  .i-btn:hover{border-color:#7c5cff;color:#fff;background:rgba(124,92,255,.32)}
+  .rci h4{margin:15px 0 5px;font-size:13.5px;color:#dfe7f8}
+  .rci h4:first-of-type{margin-top:12px}
+  .rci p{font-size:12.5px;line-height:1.85;color:#a7b2cc;margin:0}
+  .rci ul{margin:6px 0 0;padding-left:18px}
+  .rci li{font-size:12.5px;line-height:1.85;color:#a7b2cc;margin:2px 0}
+  .rci code{background:rgba(255,255,255,.08);border-radius:4px;padding:1px 5px;font-size:12px}
   .field label{display:block;font-size:13px;color:#b7c2dc;margin-bottom:8px}
   .field input{width:100%;padding:13px 15px;border-radius:12px;background:rgba(255,255,255,.045);
     border:1px solid var(--line);color:var(--text);font-size:14.5px;outline:none;transition:.2s}
@@ -608,7 +620,7 @@
           <input id="lgCode" type="text" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocomplete="one-time-code" />
         </div>
         <div class="field hidden" id="lgRegCodeField">
-          <label for="lgRegCode">服务授权码（= 这个邮箱的 SMTP 授权码）</label>
+          <div class="lbl-line"><label for="lgRegCode">服务授权码（= 这个邮箱的 SMTP 授权码）</label><button class="i-btn" id="lgRegCodeInfo" type="button" aria-label="服务授权码是什么、怎么获取">i</button></div>
           <input id="lgRegCode" type="text" placeholder="这个邮箱的 SMTP / 客户端授权码" autocomplete="off" spellcheck="false" />
           <p class="hint">检测到这个邮箱还没有注册：先填这个邮箱的 SMTP 授权码，服务器拿它登录邮件服务器把验证码发过来；码不对就发不出，也就建不了号。</p>
         </div>
@@ -625,7 +637,7 @@
           <input id="confirm" name="confirm" type="password" maxlength="64" placeholder="再输入一次密码" autocomplete="new-password" />
         </div>
         <div class="field hidden" data-reg id="regCodeField">
-          <label for="regCode">服务授权码（= 这个邮箱的 SMTP 授权码）</label>
+          <div class="lbl-line"><label for="regCode">服务授权码（= 这个邮箱的 SMTP 授权码）</label><button class="i-btn" id="regCodeInfo" type="button" aria-label="服务授权码是什么、怎么获取">i</button></div>
           <input id="regCode" type="text" maxlength="64" placeholder="这个邮箱的 SMTP / 客户端授权码" autocomplete="off" />
           <p class="hint">就是邮箱后台生成的“客户端授权码”。服务器会拿它登录 smtp.&lt;邮箱域名&gt; 把验证码发给你；它登不上，信就发不出去，注册也就走不了。163/139：设置 → POP3/SMTP/IMAP → 开启并新增授权密码；QQ 邮箱：设置 → 账户 → 开启 SMTP 服务后生成授权码。</p>
         </div>
@@ -765,7 +777,7 @@
   };
 
   const $ = (id) => document.getElementById(id);
-  const BUILD_TAG = '20261222c';
+  const BUILD_TAG = '20261223a';
   (function stampBuild() {
     const el = document.getElementById('buildTag');
     if (el) el.textContent = '页面构建 ' + BUILD_TAG;
@@ -1099,6 +1111,50 @@
   $('tabLogin').addEventListener('click', () => setAuthMode('login'));
   $('tabRegister').addEventListener('click', () => setAuthMode('register'));
   $('switchBtn').addEventListener('click', () => setAuthMode(state.authMode === 'login' ? 'register' : 'login'));
+
+  /* 服务授权码（= 邮箱 SMTP 授权码）说明弹窗 */
+  function openRegCodeInfo() {
+    const old = document.getElementById('rciMask');
+    if (old) old.remove();
+    const mask = document.createElement('div');
+    mask.id = 'rciMask';
+    mask.className = 'pv-mask on';
+    mask.style.backdropFilter = 'none';
+    mask.innerHTML =
+      '<div class="bp-box rci" style="width:min(540px,94vw);max-height:86vh;overflow:auto">' +
+        '<h3>服务授权码是什么</h3>' +
+        '<h4>它是什么</h4>' +
+        '<p>就是你这个邮箱的 <b>SMTP / 客户端授权码</b>，一串十几位的专用密码，由邮箱服务商生成。它<b>不是邮箱登录密码</b>。</p>' +
+        '<h4>它有什么用</h4>' +
+        '<p>GameHub 拿它去登录 <code>smtp.你的邮箱域名</code>，把验证码邮件发到你自己邮箱。它认证不过，信就发不出去——注册、邮箱验证码登录、补授权码三条路都走不通。</p>' +
+        '<p>所以它同时干两件事：证明这个邮箱确实是你的，以及充当发信的钥匙。</p>' +
+        '<h4>在哪获取</h4>' +
+        '<ul>' +
+          '<li><b>QQ 邮箱</b>：设置 → 账号与安全 → 安全设置 → 开启「POP3/SMTP 服务」→ 生成 16 位授权码</li>' +
+          '<li><b>163 / 126 邮箱</b>：设置 → POP3/SMTP/IMAP → 开启 SMTP 服务 → 新增「客户端授权密码」</li>' +
+          '<li><b>139 邮箱（中国移动）</b>：设置 → 账户与安全 → POP3/SMTP/IMAP → 开启并生成授权密码</li>' +
+          '<li><b>Outlook</b>：账户安全 → 高级安全选项 → 创建应用密码（要先开两步验证）</li>' +
+        '</ul>' +
+        '<h4>常见失败原因</h4>' +
+        '<ul>' +
+          '<li>填成了邮箱登录密码 → 邮件服务器回 <code>535</code> 认证失败</li>' +
+          '<li>邮箱后台还没开启 SMTP 服务 → 同样发不出去</li>' +
+          '<li>中途换了授权码 → 要重新获取一次验证码，旧验证码和新授权码对不上</li>' +
+        '</ul>' +
+        '<div class="bp-acts"><button class="btn btn-primary" id="rciClose" type="button">知道了</button></div>' +
+      '</div>';
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    mask.addEventListener('click', (e) => { if (e.target === mask || e.target.id === 'rciClose') close(); });
+    document.addEventListener('keydown', function esc(e) {
+      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); }
+    });
+  }
+  ['regCodeInfo', 'lgRegCodeInfo'].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', openRegCodeInfo);
+  });
+
   $('lmPwd').addEventListener('click', () => setLoginMethod('pwd'));
   $('lmEmail').addEventListener('click', () => setLoginMethod('email'));
   $('lgSend').addEventListener('click', async () => {
@@ -2420,7 +2476,8 @@
         '<p class="hint" style="margin:0 0 10px">' +
           (created ? '已为 ' + esc(username || '这个邮箱') + ' 自动建好账号，' : '') +
           '这个账号还没有服务授权码。它就是你这个邮箱的 SMTP 授权码：服务器拿它登录邮件服务器，把验证码发到你邮箱——登不上就不发信，码也就设不上。</p>' +
-        '<div class="field"><label>服务授权码</label>' +
+        '<div class="field"><div class="lbl-line"><label>服务授权码</label>' +
+            '<button class="i-btn" id="rcGateInfo" type="button" aria-label="服务授权码是什么、怎么获取">i</button></div>' +
           '<input id="rcGateInput" type="text" maxlength="64" placeholder="这个邮箱的 SMTP / 客户端授权码" autocomplete="off" /></div>' +
         (hasEmail ?
           '<div class="field"><label>邮箱验证码</label>' +
@@ -2436,6 +2493,8 @@
       '</div>';
     document.body.appendChild(mask);
     $('rcGateInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('rcGateOk').click(); });
+    const gateInfo = $('rcGateInfo');
+    if (gateInfo) gateInfo.addEventListener('click', openRegCodeInfo);
     if (hasEmail) {
       $('rcGateSend').addEventListener('click', async () => {
         $('rcGateSend').disabled = true;
